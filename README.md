@@ -21,6 +21,7 @@ Axes* (Koh & Roffey, Sept 2026).
 | `workload_store.py` — staff / teaching / duties / calendar tabs + change log | done |
 | `workload_export.py` — the year grid as an Excel workbook | done |
 | `workload_upload.py` — bulk staff / teaching upload from Excel | done |
+| `workload_availability.py` — teaching availability and slot coverage | done |
 | `pages/2_Workload_Management.py` — supervisor dashboard and editors | live |
 
 167 tests passing. Google Sheet setup: see `SETUP_GOOGLE_SHEET.md`, then
@@ -125,8 +126,23 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   🟡 off track — under; filter by status, supervisor or program. The chart
   stacks each person's teaching by program plus HDA / other duties.
 
-**Memory.** Six tabs, created on first save: `wl_staff`, `wl_allocations`,
-`wl_adjustments`, `wl_calendar`, `wl_year_plans`, and `wl_log` (append-only: who changed which field, from
+- **Availability** — when each person can teach in a session, as in the
+  scheduling team's availability survey: a tick per day (Mon–Fri) × time
+  period (8–11am, 11:30am–2:30pm, 3–6pm, 6–9pm; `workload_config.
+  AVAILABILITY_PERIODS`). **Coverage** for the session against a target
+  number of staff per slot (default 3): tiles for respondents (and who's not
+  yet in), slots below target, thinnest and best-covered slot; a day × time
+  heatmap of how many are available, short slots pale (hover for who;
+  *Who's available in each slot* lists them); and by-day / by-time bars —
+  people available at some point, and the weakest slot. **Staff
+  availability**: each person's slot count and a row of pills per day,
+  crimson where they're available, with a search box. The whole tab is in
+  WSU crimson: solid = available / covered. Enter it one person at a time (a
+  form like the survey's, which replaces their row) or tick it in the grid. One row per person per session; if there are two,
+  coverage counts the last and says so. Respects the sidebar filters.
+
+**Memory.** Seven tabs, created on first save: `wl_staff`, `wl_allocations`,
+`wl_adjustments`, `wl_calendar`, `wl_year_plans`, `wl_availability`, and `wl_log` (append-only: who changed which field, from
 what, to what, when; removed rows keep their contents). They live in their
 own Sheet (`workload_store.DEFAULT_SHEET_ID`), which must be shared with the
 service account as an Editor; `[workload] sheet_id` in secrets overrides it.

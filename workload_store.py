@@ -1,4 +1,4 @@
-"""Workload Management's memory: six tabs in its own Google Sheet.
+"""Workload Management's memory: seven tabs in its own Google Sheet.
 
   * `wl_staff`        — who's on the team: employee no, role, FTE, supervisor.
   * `wl_allocations`  — teaching: one line per class/subject a person teaches in
@@ -8,6 +8,8 @@
   * `wl_calendar`     — each block's start date and number of teaching weeks.
   * `wl_year_plans`   — per person per year: target override, hours allocated
                         outside the teaching lines, and the underload plan.
+  * `wl_availability` — per person per session: a TRUE per day × time period
+                        they can teach (workload_config.AVAILABILITY_SLOTS).
   * `wl_log`          — append-only history across all of them: who changed
                         which field, from what, to what, when — and the full
                         contents of anything removed. Never edited.
@@ -25,6 +27,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+import workload_config as cfg
 from store import Backend, GSheetBackend
 
 
@@ -67,7 +70,12 @@ PLANS = Table(
      "Subject", "Notes"],
     ("Staff", "Year"),
 )
-TABLES = {t.name: t for t in (STAFF, ALLOCATIONS, ADJUSTMENTS, CALENDAR, PLANS)}
+AVAILABILITY = Table(
+    "wl_availability",
+    ["Staff", "Email", "Session"] + cfg.AVAILABILITY_SLOTS + ["Notes"],
+    ("Staff", "Session"),
+)
+TABLES = {t.name: t for t in (STAFF, ALLOCATIONS, ADJUSTMENTS, CALENDAR, PLANS, AVAILABILITY)}
 
 LOG_NAME = "wl_log"
 LOG_COLUMNS = ["At", "By", "Table", "ID", "Row", "Change", "Field", "From", "To"]

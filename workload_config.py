@@ -175,6 +175,21 @@ BAND_COLOURS: dict[str, str] = {
     BAND_CASUAL: "#9e9e9e",
 }
 
+# --- Teaching availability ---------------------------------------------------
+# When each person can teach, per session: a tick per day × time period, as in
+# the scheduling team's availability survey. Each slot is one column in the
+# Sheet, named "<day> <period>" (e.g. "Mon 8-11am"); changing a period here
+# adds a new column and leaves the old one's ticks behind.
+AVAILABILITY_DAYS: dict[str, str] = {
+    "Mon": "Monday", "Tue": "Tuesday", "Wed": "Wednesday", "Thu": "Thursday", "Fri": "Friday",
+}
+AVAILABILITY_PERIODS: list[str] = ["8-11am", "11:30am-2:30pm", "3-6pm", "6-9pm"]
+AVAILABILITY_SLOTS: list[str] = [f"{d} {p}" for d in AVAILABILITY_DAYS for p in AVAILABILITY_PERIODS]
+
+# Coverage: a slot with fewer people available than this is short. The
+# Availability tab lets the viewer change it; this is where it starts.
+AVAILABILITY_TARGET: int = 3
+
 # "Now": where someone stands at the As at date. Hours to date within this
 # share of the hours expected by then (target × the share of the year's
 # teaching weeks passed) = on pace. Wider than ON_TRACK_TOLERANCE, as a

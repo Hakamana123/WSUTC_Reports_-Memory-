@@ -3,6 +3,8 @@
 Supervisors keep four lists: the staff they manage, the teaching each person
 has (one line per class, with its session, block and discipline), higher
 duties and other duties, and the Calendar of blocks and teaching weeks. The
+Availability tab adds when each person can teach in a session (day × time
+period) and how well each slot is covered. The
 dashboard adds it all up per person across every discipline and session into
 a year — to date, left and projected — against the annual target for their
 role (16 DI hrs/wk × 36 weeks = 576 h for a full-time Teacher, pro rata).
@@ -27,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import auth
 import store
+import workload_availability as wavail
 import workload_config as cfg
 import workload_export as wexport
 import workload_rules as rules
@@ -38,10 +41,10 @@ import workload_upload as wupload
 # re-read from disk every run, but helper modules imported before the pull
 # (store.py, via IA Mapping) stay as the old code until the app is rebooted.
 # Reload them, in dependency order, so a push always takes effect here.
-for _m in (store, cfg, rules, wstore, wimport, wexport, wupload):
+for _m in (store, cfg, rules, wstore, wimport, wexport, wupload, wavail):
     importlib.reload(_m)
 
-from workload_store import ADJUSTMENTS, ALLOCATIONS, CALENDAR, PLANS, STAFF  # noqa: E402
+from workload_store import ADJUSTMENTS, ALLOCATIONS, AVAILABILITY, CALENDAR, PLANS, STAFF  # noqa: E402
 
 st.set_page_config(page_title="Workload Management", page_icon="📋", layout="wide")
 auth.require_access()
@@ -53,7 +56,8 @@ _limits = " · ".join(
 
 NUMERIC = {"FTE", "Classes", "DI hrs/wk", "DI relief hrs/wk", "Weeks", "Teaching weeks", "Target (h)",
            "Other allocated (h)", "Summer hrs needed"}
-BOOL = {"Active"}
+BOOL = {"Active"}                       # blank = ticked
+TICK = set(cfg.AVAILABILITY_SLOTS)      # blank = not ticked
 DATE = {"Start date"}
 
 
@@ -102,6 +106,7 @@ data: dict[str, pd.DataFrame] = st.session_state["wl_data"]
 pending: dict[str, dict[str, set]] = st.session_state["wl_pending"]
 staff_df, alloc_df, adj_df = data[STAFF.name], data[ALLOCATIONS.name], data[ADJUSTMENTS.name]
 cal_df, plans_df = data[CALENDAR.name], data[PLANS.name]
+avail_df = data[AVAILABILITY.name]
 
 
 def _fmt(v) -> str:
@@ -229,6 +234,8 @@ def edit_table(table, visible: pd.DataFrame, column_config: dict, order: list[st
             view[c] = pd.to_numeric(view[c], errors="coerce")
         elif c in BOOL:
             view[c] = view[c].str.upper() != "FALSE"
+        elif c in TICK:
+            view[c] = view[c].map(wavail.ticked)
         elif c in DATE:
             view[c] = pd.to_datetime(view[c], errors="coerce").dt.date
     view = view[["ID"] + order].reset_index(drop=True)
@@ -279,7 +286,7 @@ def edit_table(table, visible: pd.DataFrame, column_config: dict, order: list[st
 
     # a renamed staff member keeps their teaching and duties
     for old_name, new_name in renames.items():
-        for t in (ALLOCATIONS, ADJUSTMENTS, PLANS):
+        for t in (ALLOCATIONS, ADJUSTMENTS, PLANS, AVAILABILITY):
             tdf = data[t.name]
             hit = tdf["Staff"] == old_name
             if hit.any():
@@ -339,10 +346,10 @@ ADJ_ORDER = ["Staff", "Session", "Block", "Weeks", "Type", "Acting role", "DI re
 # --------------------------------------------------------------------------
 
 
-_tabs = st.tabs(["📊 Dashboard", "📚 Teaching", "⬆ Higher duties & other duties", "👥 Staff"]
+_tabs = st.tabs(["📊 Dashboard", "📚 Teaching", "⬆ Higher duties & other duties", "👥 Staff", "🗓 Availability"]
                 + (["🎯 Year plan", "📅 Calendar", "🗂 History"] if show_setup else []))
-tab_dash, tab_teach, tab_adj, tab_staff = _tabs[:4]
-tab_plan, tab_cal, tab_hist = _tabs[4:] if show_setup else (None, None, None)
+tab_dash, tab_teach, tab_adj, tab_staff, tab_avail = _tabs[:5]
+tab_plan, tab_cal, tab_hist = _tabs[5:] if show_setup else (None, None, None)
 
 # discipline colours; HDA / other duties and other allocated hours always the same greys
 _PALETTE = ["#4c78a8", "#f58518", "#e45756", "#72b7b2", "#54a24b", "#eeca3b", "#b279a2",
@@ -1012,6 +1019,235 @@ with tab_staff:
                   "Supervisor": sup_filter[0] if len(sup_filter) == 1 else ""},
         key="ed_staff",
     )
+
+
+# ---------------------------------------------------------------- availability
+# The Availability tab is in Western Sydney University crimson (#990033, the
+# app's theme colour): solid = available / covered, pale = short or not.
+_CRIMSON = cfg.BAND_COLOURS[cfg.BAND_OVER]
+_PALE_CRIMSON, _MID_CRIMSON = "#f4d9e1", "#dc9fb2"
+_OFF = "rgba(136, 136, 136, 0.2)"        # an unticked slot; reads in light and dark mode
+_MEETS, _SHORT = "Meets target", "Short"
+
+
+def _period_start(p: str) -> str:
+    """When a period starts, for narrow column headers: "8-11am" → "8am",
+    "11:30am-2:30pm" → "11:30"."""
+    start, _, end = p.partition("-")
+    if start[-2:] in ("am", "pm"):
+        start = start[:-2]
+    return start if ":" in start else start + end[-2:]
+
+
+def _availability_bars(df: pd.DataFrame, cat: str, order: list[str], target: int, title: str, sub: str):
+    """Grouped bars per day (or period): people available at some point (pale)
+    and in the weakest slot (crimson, marked "short N" when below target),
+    against a dashed target line."""
+    long = df.melt(id_vars=cat, var_name="Measure", value_name="Staff")
+    long["Label"] = [f"short {target - n}" if m == "Weakest slot" and n < target else ""
+                     for m, n in zip(long["Measure"], long["Staff"])]
+    measures = ["At some point", "Weakest slot"]
+    enc = dict(x=alt.X(f"{cat}:N", sort=order, title=None, axis=alt.Axis(labelAngle=0)),
+               xOffset=alt.XOffset("Measure:N", sort=measures),
+               y=alt.Y("Staff:Q", title="Staff", axis=alt.Axis(tickMinStep=1)))
+    bars = alt.Chart(long).mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3).encode(
+        **enc,
+        color=alt.Color("Measure:N", title=None, scale=alt.Scale(domain=measures, range=[_MID_CRIMSON, _CRIMSON]),
+                        legend=alt.Legend(orient="bottom", direction="horizontal", labelLimit=200)),
+        tooltip=[cat, "Measure", "Staff"],
+    )
+    short = alt.Chart(long).mark_text(dy=-7, fontSize=10, color=_CRIMSON).encode(**enc, text="Label:N")
+    rule = alt.Chart(pd.DataFrame({"Target": [target]})).mark_rule(
+        strokeDash=[5, 4], color=_CRIMSON).encode(y="Target:Q", tooltip=["Target"])
+    return alt.layer(bars, short, rule).properties(title=alt.Title(title, subtitle=sub, anchor="start"),
+                                                   height=260)
+
+
+def _availability_pills(resp: pd.DataFrame):
+    """Each person's week as a row of pills: their slot count, then each day's
+    periods — crimson where they're available, grey where not."""
+    order = list(resp["Staff"])
+    times = [_period_start(p) for p in cfg.AVAILABILITY_PERIODS]
+    long = resp.melt(id_vars=["Staff", "Email", "Slots"], value_vars=cfg.AVAILABILITY_SLOTS,
+                     var_name="Slot", value_name="Available")
+    long["Day"] = long["Slot"].str.partition(" ")[0].map(cfg.AVAILABILITY_DAYS)
+    long["Period"] = long["Slot"].str.partition(" ")[2]
+    long["Time"] = long["Period"].map(_period_start)
+    long["State"] = np.where(long["Available"], "Available", "Not available")
+    rows = alt.Y("Staff:N", sort=order, title=None, scale=alt.Scale(paddingInner=0.22))
+    height = alt.Step(32)
+    counts = alt.Chart(resp).mark_text(fontWeight="bold", fontSize=13).encode(
+        y=rows.axis(labelLimit=180, labelFontSize=13, domain=False, ticks=False, labelPadding=12),
+        text="Slots:Q",
+        tooltip=["Staff", "Email", alt.Tooltip("Slots:Q", title="Slots available")],
+    ).properties(width=44, height=height, title=alt.Title("Slots", fontSize=12, anchor="middle"))
+    days = [
+        alt.Chart(long[long["Day"] == day]).mark_rect(cornerRadius=9).encode(
+            x=alt.X("Time:N", sort=times, title=None, scale=alt.Scale(paddingInner=0.12),
+                    axis=alt.Axis(orient="top", labelAngle=0, domain=False, ticks=False, labelFontSize=10)),
+            y=rows.axis(None),
+            color=alt.Color("State:N", scale=alt.Scale(domain=["Available", "Not available"],
+                                                       range=[_CRIMSON, _OFF]), legend=None),
+            tooltip=["Staff", "Day", "Period", "State"],
+        ).properties(width=alt.Step(36), height=height, title=alt.Title(day, fontSize=13, anchor="middle"))
+        for day in cfg.AVAILABILITY_DAYS.values()
+    ]
+    return alt.hconcat(counts, *days, spacing=10).configure_view(stroke=None)
+
+
+with tab_avail:
+    st.caption(
+        "When each person can teach in a session (a tick per day and time period, as in the scheduling "
+        "team's availability survey) and how well each slot is covered, for planning timetables, cover and "
+        "new classes. One row per person per session. Nothing is saved until you press Save."
+    )
+    a1, a2, _ = st.columns([1, 1, 2])
+    av_session = a1.selectbox("Session", year_sessions, index=year_sessions.index(new_row_session),
+                              key="av_session")
+    av_target = int(a2.number_input(
+        "Target staff per slot", min_value=1, max_value=50, step=1, value=cfg.AVAILABILITY_TARGET,
+        key="av_target", help="A slot with fewer people available than this is short.",
+    ))
+
+    resp, dupes = wavail.responses(avail_df, av_session, staff=in_view)
+    cov = wavail.coverage(resp, av_target)
+    summ = wavail.summarise(cov, len(resp))
+    missing = sorted(in_view - set(resp["Staff"]))
+
+    st.subheader("Coverage", divider="gray")
+    t = st.columns(4)
+    t[0].metric("Respondents", f"{summ.respondents} of {summ.respondents + len(missing)}", border=True,
+                help="Staff in view (sidebar filters, active only) with availability for this session.")
+    t[1].metric("Slots below target", f"{summ.below_target} / {summ.slots}", border=True,
+                help=f"Slots with fewer than {av_target} people available.")
+    t[2].metric("Thinnest slot", summ.thinnest, border=True,
+                help="Fewest people available in any one slot: " + ", ".join(summ.thinnest_slots) + ".")
+    t[3].metric("Best-covered slot", summ.best, border=True,
+                help="Most people available in any one slot: " + ", ".join(summ.best_slots) + ".")
+    if missing:
+        st.caption(f"**Not yet in for {av_session}** ({len(missing)}): " + ", ".join(missing))
+    if dupes:
+        st.warning(f"{', '.join(dupes)}: more than one row for {av_session}. Coverage counts only the last "
+                   "one; delete the others in the grid below.")
+
+    if resp.empty:
+        st.info(f"No availability for {av_session} yet. Enter it below, one person at a time or in the grid.")
+    else:
+        days = list(cfg.AVAILABILITY_DAYS.values())
+        cells = cov.assign(
+            State=np.where(cov["Short"] > 0, _SHORT, _MEETS),
+            Label=[f"short {n}" if n else "" for n in cov["Short"]],
+            Names=[", ".join(w) if w else "nobody" for w in cov["Who"]],
+        ).drop(columns="Who")
+        base = alt.Chart(cells).encode(
+            x=alt.X("Day:N", sort=days, title=None,
+                    axis=alt.Axis(orient="top", labelAngle=0, domain=False, ticks=False, labelFontSize=13)),
+            y=alt.Y("Period:N", sort=cfg.AVAILABILITY_PERIODS, title=None,
+                    axis=alt.Axis(domain=False, ticks=False, labelFontSize=13)),
+            tooltip=["Day", "Period", alt.Tooltip("Available:Q", title="Available"),
+                     alt.Tooltip("Names:N", title="Who")],
+        )
+        heat = alt.layer(
+            base.mark_rect(cornerRadius=8, stroke="white", strokeWidth=5).encode(
+                color=alt.Color("State:N", title=None, scale=alt.Scale(domain=[_MEETS, _SHORT],
+                                                                       range=[_CRIMSON, _PALE_CRIMSON]),
+                                legend=alt.Legend(orient="top", direction="horizontal"))),
+            base.mark_text(fontSize=22, fontWeight="bold", dy=-7).encode(
+                text="Available:Q",
+                color=alt.condition(alt.datum.Short > 0, alt.value(_CRIMSON), alt.value("white"))),
+            base.mark_text(fontSize=11, dy=15, color=_CRIMSON).encode(text="Label:N"),
+        ).properties(height=320).configure_view(stroke=None)
+        st.altair_chart(heat, use_container_width=True)
+        st.caption(f"People available in each slot; pale cells are short of the target ({av_target}). "
+                   "Hover a slot to see who.")
+        with st.expander("👥 Who's available in each slot"):
+            who_tbl = cov.assign(Names=[", ".join(w) for w in cov["Who"]]).pivot(
+                index="Period", columns="Day", values="Names").reindex(index=cfg.AVAILABILITY_PERIODS,
+                                                                       columns=days)
+            st.dataframe(who_tbl, use_container_width=True)
+
+        c1, c2 = st.columns(2)
+        with c1:
+            st.altair_chart(_availability_bars(
+                wavail.by_day(resp, cov), "Day", days, av_target, "By day",
+                "Staff available at some point that day, and in its weakest slot"), use_container_width=True)
+        with c2:
+            st.altair_chart(_availability_bars(
+                wavail.by_period(resp, cov), "Period", cfg.AVAILABILITY_PERIODS, av_target, "By time of day",
+                "Staff available in that period on some day, and on its weakest day"), use_container_width=True)
+        st.caption(f"Pale bar: people available at some point · crimson bar: the weakest slot, marked short when "
+                   f"it's under the dashed line (the target, {av_target} per slot).")
+
+    st.subheader("Staff availability", divider="gray")
+    if not resp.empty:
+        look = st.text_input("Search staff", placeholder="Type part of a name", key="av_find",
+                             label_visibility="collapsed")
+        pills = resp[resp["Staff"].str.contains(look.strip(), case=False, regex=False)] if look.strip() else resp
+        if pills.empty:
+            st.info("Nobody matches — clear the search.")
+        else:
+            st.caption(f"Each person's available slots by day and time, {av_session}. Hover a slot for details.")
+            with st.container(height=560 if len(pills) > 15 else "content", border=len(pills) > 15):
+                st.altair_chart(_availability_pills(pills), use_container_width=False)
+    with st.expander("✍ Enter one person's availability", expanded=resp.empty):
+        who = st.selectbox("Name", sorted(n for n in staff_names if n in in_view), index=None,
+                           placeholder="Pick a person", key="av_who")
+        if who:
+            rid, _ = wavail.entry(avail_df, who, av_session, set())
+            cur = avail_df.set_index("ID").loc[rid] if rid else None
+            k = f"{who}_{av_session}_{st.session_state['wl_ver']}"
+            with st.form(f"av_form_{k}", border=False):
+                email = st.text_input("Email", value="" if cur is None else cur["Email"],
+                                      placeholder="name@westernsydney.edu.au")
+                st.caption(f"Tick every day and time period {who} is available to teach in {av_session}.")
+                widths = [1.2] + [1] * len(cfg.AVAILABILITY_PERIODS)
+                hdr = st.columns(widths)
+                hdr[0].markdown("**Day**")
+                for i, p in enumerate(cfg.AVAILABILITY_PERIODS):
+                    hdr[i + 1].markdown(f"**{p}**")
+                picked = set()
+                for d, day in cfg.AVAILABILITY_DAYS.items():
+                    row = st.columns(widths, vertical_alignment="center")
+                    row[0].write(day)
+                    for i, p in enumerate(cfg.AVAILABILITY_PERIODS):
+                        s_ = wavail.slot(d, p)
+                        if row[i + 1].checkbox(s_, value=cur is not None and wavail.ticked(cur[s_]),
+                                               label_visibility="collapsed"):
+                            picked.add(s_)
+                notes = st.text_input("Notes", value="" if cur is None else cur["Notes"],
+                                      placeholder="e.g. not Week 3; prefers online")
+                done = st.form_submit_button("Replace their availability" if cur is not None
+                                             else "Add their availability", type="primary")
+            if done:
+                rid, values = wavail.entry(avail_df, who, av_session, picked, email.strip(), notes.strip())
+                if rid:
+                    _update_rows(AVAILABILITY, {rid: values})
+                else:
+                    _add_rows(AVAILABILITY, [{"ID": wstore.new_id(), **values}])
+                _bump()
+                st.toast(f"{who}: {len(picked)} slot(s) for {av_session} — press Save to keep them.")
+                st.rerun()
+
+    vis = avail_df[avail_df["Session"].isin([av_session, ""])]
+    vis = vis[vis["Staff"].isin(in_view) | (vis["Staff"] == "")].sort_values("Staff")
+    with st.expander("✏️ Edit availability in a grid", expanded=resp.empty):
+        st.caption("One row per person for the session above; tick their slots. Hover a column for its time.")
+        edit_table(
+            AVAILABILITY, vis,
+            column_config={
+                "Staff": st.column_config.SelectboxColumn("✏️ Staff", options=staff_names, required=True, pinned=True),
+                "Email": st.column_config.TextColumn("✏️ Email", width="small"),
+                "Session": st.column_config.SelectboxColumn("✏️ Session", options=year_sessions, required=True,
+                                                            width="small"),
+                **{wavail.slot(d, p): st.column_config.CheckboxColumn(
+                    f"{d} {_period_start(p)}", width=92, help=f"{day} {p}")
+                   for d, day in cfg.AVAILABILITY_DAYS.items() for p in cfg.AVAILABILITY_PERIODS},
+                "Notes": st.column_config.TextColumn("✏️ Notes", width="medium"),
+            },
+            order=AVAILABILITY.columns,
+            defaults={"Session": av_session},
+            key="ed_avail",
+        )
 
 
 # ---------------------------------------------------------------- history
