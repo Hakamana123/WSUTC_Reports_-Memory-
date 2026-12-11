@@ -46,9 +46,25 @@ for _m in (store, cfg, rules, wstore, wimport, wexport, wupload, wavail):
 
 from workload_store import ADJUSTMENTS, ALLOCATIONS, AVAILABILITY, CALENDAR, PLANS, STAFF  # noqa: E402
 
-st.set_page_config(page_title="Workload Management", page_icon="📋", layout="wide")
+st.set_page_config(page_title="Workload Management", page_icon=":material/assignment:", layout="wide")
 auth.require_access()
-st.title("📋 Workload Management")
+
+# A little styling the theme (.streamlit/config.toml) can't do: the page
+# header, section subtitles and chart legends. Only our own classes — no
+# reaching into Streamlit's internals, so an upgrade can't break it.
+st.html("""<style>
+.wl-head{display:flex;gap:14px;align-items:stretch}
+.wl-head .wl-bar{width:5px;border-radius:3px;background:#990033;flex:none}
+.wl-eyebrow{font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;opacity:.6;font-weight:600}
+.wl-title{font-size:2rem;font-weight:700;line-height:1.2;letter-spacing:-.015em}
+.wl-sub{font-size:.92rem;opacity:.68;margin-top:2px}
+.wl-sec-sub{font-size:.9rem;opacity:.65;margin:-.55rem 0 .35rem}
+.wl-legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;font-size:.82rem;margin:0 0 4px}
+.wl-legend b{font-weight:600;opacity:.6;margin-right:-8px}
+.wl-legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.wl-legend .wl-sep{width:1px;height:14px;background:currentColor;opacity:.2}
+</style>""")
+_head = st.container()      # filled in once the sidebar has picked the year
 _limits = " · ".join(
     f"{r} {v:g}"
     for r, v in cfg.ROLES.items() if v is not None
@@ -136,6 +152,32 @@ def _add_rows(table, rows: list[dict]) -> None:
     _bump()
 
 
+def _section(title: str, sub: str = "", help: str | None = None) -> None:
+    """A section heading, a one-line subtitle under it, and the longer
+    explanation behind the heading's (?) instead of a paragraph on the page."""
+    st.subheader(title, help=help, anchor=False)
+    if sub:
+        st.html(f'<div class="wl-sec-sub">{sub}</div>')
+
+
+def _legend(*groups: tuple[str, list[tuple[str, str]]]) -> None:
+    """A row of coloured dots and labels, in groups: (title, [(label, colour)])."""
+    parts = []
+    for i, (title, items) in enumerate(groups):
+        if i:
+            parts.append('<span class="wl-sep"></span>')
+        if title:
+            parts.append(f"<b>{title}</b>")
+        parts += [f'<span><i style="background:{c}"></i>{lb}</span>' for lb, c in items]
+    st.html(f'<div class="wl-legend">{"".join(parts)}</div>')
+
+
+def _plain(label: str) -> str:
+    """A status without its leading emoji, for legends: "🟢 On pace" → "On pace"."""
+    first, _, rest = label.partition(" ")
+    return rest if rest and not first.isalnum() else label
+
+
 # --------------------------------------------------------------------------
 # sidebar
 # --------------------------------------------------------------------------
@@ -149,7 +191,7 @@ years = sorted(
     | {f"{y % 100:02d}" for y in (this_year - 1, this_year, this_year + 1)}
 )
 
-st.sidebar.subheader("View")
+st.sidebar.subheader(":material/tune: View", anchor=False)
 default_yy = default_session.partition(" ")[0]
 yy = st.sidebar.selectbox("Year", years, index=years.index(default_yy) if default_yy in years else 0,
                           format_func=lambda y: f"20{y}")
@@ -170,13 +212,14 @@ disc_filter = st.sidebar.multiselect(
 )
 
 st.sidebar.divider()
+st.sidebar.subheader(":material/save: Saving", anchor=False)
 by = st.sidebar.text_input("Your name (required to save)")
-if st.sidebar.button("↻ Reload from Sheet"):
+if st.sidebar.button("Reload from Sheet", icon=":material/refresh:"):
     _reload()
     st.rerun()
 show_setup = st.sidebar.toggle(
     "Show setup tabs", key="wl_show_setup",
-    help="🎯 Year plan, 📅 Calendar and 🗂 History. Hidden doesn't switch them off: year plan targets "
+    help="Year plan, Calendar and History. Hidden doesn't switch them off: year plan targets "
     "and hours still count, and a year with nothing in the Calendar uses the known block dates.",
 )
 
@@ -196,16 +239,25 @@ if disc_filter:
 
 n_changed = sum(len(p["changed"]) for p in pending.values())
 n_removed = sum(len(p["removed"]) for p in pending.values())
-bar1, bar2 = st.columns([4, 1])
-with bar1:
+with _head:
+    head, save_col = st.columns([5, 1], vertical_alignment="bottom")
+    head.html(
+        '<div class="wl-head"><div class="wl-bar"></div><div>'
+        '<div class="wl-eyebrow">The College · Western Sydney University</div>'
+        '<div class="wl-title">Workload Management</div>'
+        f'<div class="wl-sub">Teaching hours, duties and availability · 20{yy} · '
+        f'as at {as_at.day} {as_at:%b %Y}</div>'
+        '</div></div>'
+    )
     if n_changed or n_removed:
         st.warning(
             f"{n_changed} row(s) changed" + (f", {n_removed} removed" if n_removed else "")
-            + " — not yet saved." + ("" if by else " Enter your name in the sidebar to save.")
+            + " — not yet saved." + ("" if by else " Enter your name in the sidebar to save."),
+            icon=":material/edit_note:",
         )
-with bar2:
-    if st.button("💾 Save changes", type="primary", disabled=not ((n_changed or n_removed) and by),
-                 use_container_width=True):
+with save_col:
+    if st.button("Save changes", icon=":material/save:", type="primary",
+                 disabled=not ((n_changed or n_removed) and by), use_container_width=True):
         b = _backends()
         for t in wstore.TABLES.values():
             p = pending[t.name]
@@ -346,8 +398,11 @@ ADJ_ORDER = ["Staff", "Session", "Block", "Weeks", "Type", "Acting role", "DI re
 # --------------------------------------------------------------------------
 
 
-_tabs = st.tabs(["📊 Dashboard", "📚 Teaching", "⬆ Higher duties & other duties", "👥 Staff", "🗓 Availability"]
-                + (["🎯 Year plan", "📅 Calendar", "🗂 History"] if show_setup else []))
+_tabs = st.tabs([":material/space_dashboard: Dashboard", ":material/school: Teaching",
+                 ":material/trending_up: Higher duties & other duties", ":material/group: Staff",
+                 ":material/event_available: Availability"]
+                + ([":material/flag: Year plan", ":material/calendar_month: Calendar", ":material/history: History"]
+                   if show_setup else []))
 tab_dash, tab_teach, tab_adj, tab_staff, tab_avail = _tabs[:5]
 tab_plan, tab_cal, tab_hist = _tabs[5:] if show_setup else (None, None, None)
 
@@ -368,13 +423,13 @@ with tab_dash:
     cal_weeks = sum(b["weeks"] for b in blocks)
 
     if staff_df.empty:
-        st.info("Start on the 👥 Staff tab — add the people you supervise, then their teaching on "
-                "📚 Teaching.")
+        st.info("Start on the Staff tab — add the people you supervise, then their teaching on "
+                "Teaching.")
     elif summary.empty:
         st.info("Nobody matches the filters in the sidebar.")
     else:
         if not blocks:
-            st.warning(f"No blocks in the 📅 Calendar for 20{yy} and no known dates on file — every hour "
+            st.warning(f"No blocks in the Calendar for 20{yy} and no known dates on file — every hour "
                        "counts as zero until they're entered (sidebar: Show setup tabs).")
 
         grid, load = rules.year_grid(staff_df, alloc_df, adj_df, cal_df, yy)
@@ -389,7 +444,7 @@ with tab_dash:
         confirmed = summer[summary["Likelihood"] == "Confirmed"].sum()
         n = summary["Status"].value_counts()
 
-        st.subheader("Summary", divider="gray")
+        _section("Summary", f"Everyone in view, projected to the end of 20{yy}.")
         r1, r2 = st.columns(4), st.columns(4)
         r1[0].metric("Staff", len(summary), border=True)
         r1[1].metric(rules.STATUS_ON, int(n.get(rules.STATUS_ON, 0)), border=True,
@@ -408,7 +463,7 @@ with tab_dash:
                      help="Higher duties and other duties across everyone shown, for the year.")
         r2[3].metric("Summer hrs needed", f"{summer.sum():,.0f}", border=True, height="stretch",
                      delta=f"{confirmed:,.0f} confirmed" if summer.sum() else None, delta_color="off",
-                     help="From the 🎯 Year plan: summer teaching hours needed to make up underloads.")
+                     help="From the Year plan: summer teaching hours needed to make up underloads.")
 
         f1, f2 = st.columns([1, 2])
         find = f1.text_input("Find a person", placeholder="Type part of a name", key="wl_find",
@@ -432,7 +487,18 @@ with tab_dash:
              .sort_values("Staff").reset_index(drop=True))
 
         # work patterns: a dot per person per block, coloured by how full it is
-        st.subheader("Work patterns", divider="gray")
+        _section(
+            "Work patterns", "How full each person's blocks are, and where they stand now.",
+            help="Each dot is a block someone works in, against their role's limit × FTE × the block's weeks: "
+            f"healthy ({cfg.BLOCK_HEALTHY_FROM:.0%}–100 %), light (under {cfg.BLOCK_HEALTHY_FROM:.0%}), over, "
+            "or casual (no limit). An empty block is normal — nobody teaches every block."
+            + (f" The shaded column is the current block ({now})." if now else "")
+            + f" **Now** is where each person stands at the As at date ({as_at:%d/%m/%Y}): hours so far against "
+            "the target spread evenly over the year's teaching weeks (±"
+            f"{cfg.PACE_TOLERANCE:.0%} = on pace), and whether the hours left still fit in the weeks to come.",
+        )
+        _legend(("Blocks", [(b_, c_) for b_, c_ in cfg.BAND_COLOURS.items()]),
+                ("Now", [(_plain(p_), rules.PACE_COLOURS[p_]) for p_ in rules.PACES]))
         bands = list(cfg.BAND_COLOURS)
         dots = pd.DataFrame([
             {"Staff": name, "Block": lb, "Band": rules.block_band(load[(name, lb)]),
@@ -440,11 +506,12 @@ with tab_dash:
              "Of limit": "no limit" if load[(name, lb)] is None else f"{load[(name, lb)]:.0%}"}
             for i, name in g["Staff"].items() for lb in labels if (name, lb) in load
         ], columns=["Staff", "Block", "Band", "Hours", "What", "Of limit"])
-        y = alt.Y("Staff:N", sort=list(g["Staff"]), title=None, axis=alt.Axis(labelLimit=220))
-        x = alt.X("Block:N", sort=labels, title=None, axis=alt.Axis(orient="top", labelAngle=0, domain=False))
+        y = alt.Y("Staff:N", sort=list(g["Staff"]), title=None, scale=alt.Scale(paddingInner=0.08),
+                  axis=alt.Axis(labelLimit=220, domain=False, ticks=False))
+        x = alt.X("Block:N", sort=labels, title=None, scale=alt.Scale(paddingInner=0.06),
+                  axis=alt.Axis(orient="top", labelAngle=0, domain=False, ticks=False))
         cells_bg = alt.Chart(pd.DataFrame([{"Staff": s_, "Block": lb} for s_ in g["Staff"] for lb in labels])
-                             ).mark_rect(color="#888888", opacity=0.08, stroke="white", strokeWidth=2
-                                         ).encode(x=x, y=y)
+                             ).mark_rect(color="#888888", opacity=0.1, cornerRadius=4).encode(x=x, y=y)
         layers = [cells_bg]
         if now:
             layers.append(alt.Chart(pd.DataFrame([{"Block": now}])).mark_rect(color="#54a24b", opacity=0.12)
@@ -452,8 +519,7 @@ with tab_dash:
         layers.append(alt.Chart(dots).mark_circle(size=260, opacity=1).encode(
             x=x, y=y,
             color=alt.Color("Band:N", title=None,
-                            scale=alt.Scale(domain=bands, range=list(cfg.BAND_COLOURS.values())),
-                            legend=alt.Legend(orient="top", direction="horizontal")),
+                            scale=alt.Scale(domain=bands, range=list(cfg.BAND_COLOURS.values())), legend=None),
             tooltip=["Staff", "Block", alt.Tooltip("Hours:Q", format=",.0f"), "Of limit", "What"],
         ))
         pace_rows = shown.drop_duplicates("Staff").assign(
@@ -469,29 +535,26 @@ with tab_dash:
         now_chart = alt.Chart(pace_rows).mark_circle(size=260, opacity=1).encode(
             x=alt.X("Col:N", title=None, axis=alt.Axis(orient="top", labelAngle=0, domain=False, ticks=False)),
             y=alt.Y("Staff:N", sort=list(g["Staff"]), axis=None),
-            color=alt.Color("Now:N", title=None, legend=alt.Legend(orient="top", direction="horizontal",
-                                                                   columns=3),
+            color=alt.Color("Now:N", title=None, legend=None,
                             scale=alt.Scale(domain=rules.PACES, range=[rules.PACE_COLOURS[p_] for p_ in rules.PACES])),
             tooltip=["Staff", "Now", alt.Tooltip("Detail:N", title="Why")],
         ).properties(width=110, height=alt.Step(30))
         patterns = (alt.hconcat(alt.layer(*layers).properties(width=alt.Step(52), height=alt.Step(30)), now_chart,
                                 spacing=4)
                     .resolve_scale(color="independent").configure_view(stroke=None))
-        # a long staff list scrolls inside a box (legends at the top stay in view)
+        # a long staff list scrolls inside a box (the legend above stays in view)
         n_rows = len(g)
         with st.container(height=560 if n_rows > 15 else "content", border=n_rows > 15):
             st.altair_chart(patterns, use_container_width=False)
-        st.caption(
-            "Each dot is a block someone works in, against their role's limit × FTE × the block's weeks: "
-            f"🟢 healthy ({cfg.BLOCK_HEALTHY_FROM:.0%}–100 %) · 🟡 light (under {cfg.BLOCK_HEALTHY_FROM:.0%}) · "
-            "🔴 over · ⚪ casual (no limit). An empty block is normal — nobody teaches every block."
-            + (f" The shaded column is the current block ({now})." if now else "")
-            + f" **Now** is where each person stands at the As at date ({as_at:%d/%m/%Y}): hours so far against "
-            "the target spread evenly over the year's teaching weeks (±"
-            f"{cfg.PACE_TOLERANCE:.0%} = on pace), and whether the hours left still fit in the weeks to come."
-        )
 
-        st.subheader("Year grid", divider="gray")
+        _section(
+            "Year grid", "Click a block to edit it, or a name to edit their whole year.",
+            help="Each block: its total hours (teaching + duties), then subjects — tagged with the program when "
+            "it isn't the person's own — and duties such as *Acting SC*. Colours as in Work patterns; the limit "
+            f"for a full-time Teacher's 4-week block is {cfg.ROLES[cfg.DEFAULT_ROLE] * 4:g} h. "
+            + (f"▶ marks the block the As at date falls in ({now}). " if now else "")
+            + "Other allocated hours (Year plan) have no block, so they count only in Total.",
+        )
 
         def _txt(fmt: str):
             # numbers as text, so blanks show blank rather than "None"
@@ -527,13 +590,13 @@ with tab_dash:
         def _block_help(session: str, block: str) -> str:
             b = starts.get((f"{yy} {session}", block))
             when = (f"starts {b['start']:%d/%m/%Y}, {b['weeks']:g} weeks" if b and b["start"] is not None
-                    else "no dates in the 📅 Calendar")
+                    else "no dates in the Calendar")
             return f"{yy} {session} block {block}: {when}. Total hours, then subjects and duties."
 
         grid_config = {
             "Staff": st.column_config.TextColumn("Name", pinned=True),
             "Role": st.column_config.TextColumn("Role", pinned=True),
-            "Program": st.column_config.TextColumn("Program", pinned=True, help="Home program (👥 Staff)."),
+            "Program": st.column_config.TextColumn("Program", pinned=True, help="Home program (Staff)."),
             "Target": st.column_config.TextColumn("Target (h)"),
             "Total": st.column_config.TextColumn("Total (h)", help="Projected year, incl. other allocated hours."),
             "Variance": st.column_config.TextColumn("± Target (h)"),
@@ -546,16 +609,8 @@ with tab_dash:
         picked = st.dataframe(styled, hide_index=True, use_container_width=True, column_config=grid_config,
                               height=min(38 + 35 * len(view), 640), on_select="rerun", selection_mode="single-cell",
                               key=f"wl_grid_{st.session_state.get('wl_grid_k', 0)}")
-        st.caption(
-            "Each block: its total hours (teaching + duties), then subjects — tagged with the program when "
-            "it isn't the person's own — and duties such as *Acting SC*. Colours as in Work patterns; the limit "
-            f"for a full-time Teacher's 4-week block is {cfg.ROLES[cfg.DEFAULT_ROLE] * 4:g} h. "
-            + (f"▶ marks the block the As at date falls in ({now}). " if now else "")
-            + "Other allocated hours (🎯 Year plan) have no block, so they count only in Total. "
-            "**Click a block to edit it; click a name to edit their whole year.**"
-        )
         st.download_button(
-            "⬇ Export the grid (Excel)",
+            "Export the grid (Excel)", icon=":material/download:",
             data=wexport.grid_xlsx(g, labels, load, now, sheet=f"Workload 20{yy}"),
             file_name=f"workload_grid_20{yy}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -605,10 +660,10 @@ with tab_dash:
                 st.caption("Higher duties & other duties")
                 edit_table(ADJUSTMENTS, _mine(adj_df), ADJ_COLUMNS, ADJ_ORDER,
                            {**new_defaults, "Acting role": cfg.NOT_ACTING}, key=f"ed_cell_adj_{who}_{what}")
-                st.caption("Changes show in the grid straight away; press 💾 Save changes at the top to keep them.")
+                st.caption("Changes show in the grid straight away; press Save changes at the top to keep them.")
 
-        st.subheader("Detail", divider="gray")
-        with st.expander("Chart and full table"):
+        _section("Detail", "The numbers behind the grid, per person and per program.")
+        with st.expander("Chart and full table", icon=":material/table_chart:"):
             # the year per person: teaching by discipline, then HDA / other duties
             long = [
                 {"Staff": r["Staff"], "Part": d, "Hours": h}
@@ -646,7 +701,7 @@ with tab_dash:
                 st.altair_chart(chart, use_container_width=True)
                 st.caption(
                     "Bars: each person's projected year — teaching by program, then "
-                    f"{rules.DUTIES} in grey and {_OTHER.lower()} hours (🎯 Year plan) in light grey. "
+                    f"{rules.DUTIES} in grey and {_OTHER.lower()} hours (Year plan) in light grey. "
                     "Black tick: annual target. ▼: hours to date "
                     f"(as at {as_at:%d/%m/%Y})."
                 )
@@ -662,13 +717,13 @@ with tab_dash:
                 hide_index=True,
                 use_container_width=True,
                 column_config={
-                    "Target": hours("Target (h)", f"The 🎯 Year plan's target if set, otherwise role DI hrs/wk "
+                    "Target": hours("Target (h)", f"The Year plan's target if set, otherwise role DI hrs/wk "
                                     f"× FTE × {cfg.ANNUAL_WEEKS:g} weeks."),
                     "Other": hours("Other allocated (h)", "Hours allocated outside the teaching lines — e.g. "
-                                   "imported from the load tracking spreadsheet (🎯 Year plan)."),
+                                   "imported from the load tracking spreadsheet (Year plan)."),
                     "Plan": st.column_config.TextColumn("Plan?", width="small",
-                                                        help="Articulated plan if underloaded (🎯 Year plan)."),
-                    "Summer hrs needed": hours("Summer hrs needed", "From the 🎯 Year plan."),
+                                                        help="Articulated plan if underloaded (Year plan)."),
+                    "Summer hrs needed": hours("Summer hrs needed", "From the Year plan."),
                     "Teaching": hours("Teaching (h)", "DI hrs/wk × the teaching weeks of each block, every "
                                       "program and session added up."),
                     "Duties": hours(f"{rules.DUTIES} (h)", "Higher duties (the DI hours an acting role "
@@ -696,7 +751,7 @@ with tab_dash:
             )
 
         # discipline view
-        with st.expander("By program"):
+        with st.expander("By program", icon=":material/category:"):
             rows = []
             y_alloc = alloc_df[alloc_df["Session"].isin(year_sessions) & alloc_df["Staff"].isin(shown["Staff"])]
             for d, g in y_alloc.groupby(y_alloc["Discipline"].replace("", "(none)")):
@@ -717,7 +772,7 @@ with tab_dash:
                 st.caption("No teaching this year.")
 
         st.download_button(
-            "⬇ Export this view (CSV)",
+            "Export this view (CSV)", icon=":material/download:",
             data=table.drop(columns=["by_discipline", "_o"]).to_csv(index=False).encode("utf-8-sig"),
             file_name=f"workload_20{yy}.csv",
             mime="text/csv",
@@ -725,10 +780,10 @@ with tab_dash:
 
     gaps = rules.calendar_gaps(alloc_df, adj_df, cal_df, yy)
     if gaps:
-        st.warning("Teaching or duties in blocks with no teaching weeks in the 📅 Calendar "
+        st.warning("Teaching or duties in blocks with no teaching weeks in the Calendar "
                    "(counted as zero): " + ", ".join(gaps))
     if blocks and cal_weeks < cfg.ANNUAL_WEEKS - 1e-9:
-        st.info(f"The 📅 Calendar has only {cal_weeks:g} teaching weeks in 20{yy} — fewer than the "
+        st.info(f"The Calendar has only {cal_weeks:g} teaching weeks in 20{yy} — fewer than the "
                 f"{cfg.ANNUAL_WEEKS:g} the target assumes, so some blocks are probably missing.")
     missing = (rules.orphans(staff_df, alloc_df) + rules.orphans(staff_df, adj_df)
                + rules.orphans(staff_df, plans_df))
@@ -738,7 +793,7 @@ with tab_dash:
     dupes = staff_df["Staff"][staff_df["Staff"].duplicated() & (staff_df["Staff"] != "")]
     if not dupes.empty:
         st.warning("The same name is on the Staff list twice: " + ", ".join(sorted(set(dupes)))
-                   + " — keep one row per person; teaching in other programs goes on 📚 Teaching.")
+                   + " — keep one row per person; teaching in other programs goes on Teaching.")
 
 
 def _year_rows(df: pd.DataFrame) -> pd.DataFrame:
@@ -768,7 +823,7 @@ with tab_teach:
         key="ed_alloc",
     )
 
-    with st.expander("⧉ Copy teaching from another year"):
+    with st.expander("Copy teaching from another year", icon=":material/content_copy:"):
         others = [y for y in years if y != yy]
         src = st.selectbox("From", others, key="copy_src", format_func=lambda y: f"20{y}",
                            index=others.index(f"{int(yy) - 1:02d}") if f"{int(yy) - 1:02d}" in others else 0)
@@ -817,14 +872,14 @@ if show_setup:
         st.caption(
             f"One row per person for {year}, all optional. **Target** replaces role × FTE × "
             f"{cfg.ANNUAL_WEEKS:g} weeks (part-year contracts, leave — 0 counts). **Other allocated** "
-            "counts hours not entered as 📚 Teaching lines, e.g. the spreadsheet's allocated hours — "
+            "counts hours not entered as Teaching lines, e.g. the spreadsheet's allocated hours — "
             "don't enter the same teaching both ways. The rest records how an underload will be made up."
         )
 
-        with st.expander("⬆ Import the L&T load tracking spreadsheet"):
+        with st.expander("Import the L&T load tracking spreadsheet", icon=":material/upload_file:"):
             st.caption(
                 f"Reads the main sheet and the underload sheet into **{year}**: adds anyone not yet on "
-                "👥 Staff (matched by Employee No, then name — existing people keep their role, FTE and "
+                "Staff (matched by Employee No, then name — existing people keep their role, FTE and "
                 "supervisor), and sets each person's Year plan from it: target = required load, other "
                 "allocated = allocated hours, plus plan, summer hours, likelihood, subject and details. "
                 "Re-importing a newer version refreshes those fields. Nothing is saved until you press Save."
@@ -872,7 +927,7 @@ if show_setup:
                 ),
                 "Other allocated (h)": st.column_config.NumberColumn(
                     "✏️ Other allocated (h)", min_value=0, step=1,
-                    help="Hours allocated that aren't 📚 Teaching lines (e.g. from the spreadsheet).",
+                    help="Hours allocated that aren't Teaching lines (e.g. from the spreadsheet).",
                 ),
                 "Plan": st.column_config.SelectboxColumn("✏️ Plan?", options=cfg.PLAN_OPTIONS, width="small",
                                                          help="Articulated plan if underloaded."),
@@ -934,11 +989,11 @@ with tab_staff:
     st.caption(
         "Everyone whose workload is managed here — one row per person, even if they teach "
         "in several programs. Role sets the annual target (DI hrs/wk × "
-        f"{cfg.ANNUAL_WEEKS:g} weeks); FTE scales it; a 🎯 Year plan target overrides it for that "
+        f"{cfg.ANNUAL_WEEKS:g} weeks); FTE scales it; a Year plan target overrides it for that "
         "year. Untick Active for someone who's left — "
         "their history stays."
     )
-    with st.expander("⬆ Upload staff and teaching from Excel"):
+    with st.expander("Upload staff and teaching from Excel", icon=":material/upload_file:"):
         st.caption(
             "Download the template, fill in the **Staff** sheet — and the **Teaching** sheet too if you "
             "like, one line per subject — then upload it. People already here are matched by Employee No, "
@@ -946,7 +1001,7 @@ with tab_staff:
             "changes. Nothing is saved until you press Save."
         )
         st.download_button(
-            "⬇ Download the template", data=wupload.template_xlsx(disciplines, year_sessions),
+            "Download the template", icon=":material/download:", data=wupload.template_xlsx(disciplines, year_sessions),
             file_name="workload_upload_template.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
@@ -1027,6 +1082,7 @@ with tab_staff:
 _CRIMSON = cfg.BAND_COLOURS[cfg.BAND_OVER]
 _PALE_CRIMSON, _MID_CRIMSON = "#f4d9e1", "#dc9fb2"
 _OFF = "rgba(136, 136, 136, 0.2)"        # an unticked slot; reads in light and dark mode
+_MUTED = "#8a8a8a"                       # chart text that must read on light and dark backgrounds
 _MEETS, _SHORT = "Meets target", "Short"
 
 
@@ -1056,11 +1112,11 @@ def _availability_bars(df: pd.DataFrame, cat: str, order: list[str], target: int
                         legend=alt.Legend(orient="bottom", direction="horizontal", labelLimit=200)),
         tooltip=[cat, "Measure", "Staff"],
     )
-    short = alt.Chart(long).mark_text(dy=-7, fontSize=10, color=_CRIMSON).encode(**enc, text="Label:N")
+    short = alt.Chart(long).mark_text(dy=-7, fontSize=10, color=_MUTED).encode(**enc, text="Label:N")
     rule = alt.Chart(pd.DataFrame({"Target": [target]})).mark_rule(
         strokeDash=[5, 4], color=_CRIMSON).encode(y="Target:Q", tooltip=["Target"])
-    return alt.layer(bars, short, rule).properties(title=alt.Title(title, subtitle=sub, anchor="start"),
-                                                   height=260)
+    return alt.layer(bars, short, rule).properties(
+        title=alt.Title(title, subtitle=sub, anchor="start", subtitleColor=_MUTED), height=260)
 
 
 def _availability_pills(resp: pd.DataFrame):
@@ -1076,7 +1132,7 @@ def _availability_pills(resp: pd.DataFrame):
     long["State"] = np.where(long["Available"], "Available", "Not available")
     rows = alt.Y("Staff:N", sort=order, title=None, scale=alt.Scale(paddingInner=0.22))
     height = alt.Step(32)
-    counts = alt.Chart(resp).mark_text(fontWeight="bold", fontSize=13).encode(
+    counts = alt.Chart(resp).mark_text(fontWeight="bold", fontSize=13, color=_MUTED).encode(
         y=rows.axis(labelLimit=180, labelFontSize=13, domain=False, ticks=False, labelPadding=12),
         text="Slots:Q",
         tooltip=["Staff", "Email", alt.Tooltip("Slots:Q", title="Slots available")],
@@ -1096,11 +1152,6 @@ def _availability_pills(resp: pd.DataFrame):
 
 
 with tab_avail:
-    st.caption(
-        "When each person can teach in a session (a tick per day and time period, as in the scheduling "
-        "team's availability survey) and how well each slot is covered, for planning timetables, cover and "
-        "new classes. One row per person per session. Nothing is saved until you press Save."
-    )
     a1, a2, _ = st.columns([1, 1, 2])
     av_session = a1.selectbox("Session", year_sessions, index=year_sessions.index(new_row_session),
                               key="av_session")
@@ -1114,7 +1165,12 @@ with tab_avail:
     summ = wavail.summarise(cov, len(resp))
     missing = sorted(in_view - set(resp["Staff"]))
 
-    st.subheader("Coverage", divider="gray")
+    _section(
+        "Coverage", f"How many people can teach each day and time in {av_session}.",
+        help="When each person can teach in a session (a tick per day and time period, as in the scheduling "
+        "team's availability survey) and how well each slot is covered, for planning timetables, cover and "
+        "new classes. One row per person per session. Nothing is saved until you press Save.",
+    )
     t = st.columns(4)
     t[0].metric("Respondents", f"{summ.respondents} of {summ.respondents + len(missing)}", border=True,
                 help="Staff in view (sidebar filters, active only) with availability for this session.")
@@ -1140,15 +1196,15 @@ with tab_avail:
             Names=[", ".join(w) if w else "nobody" for w in cov["Who"]],
         ).drop(columns="Who")
         base = alt.Chart(cells).encode(
-            x=alt.X("Day:N", sort=days, title=None,
+            x=alt.X("Day:N", sort=days, title=None, scale=alt.Scale(paddingInner=0.04),
                     axis=alt.Axis(orient="top", labelAngle=0, domain=False, ticks=False, labelFontSize=13)),
-            y=alt.Y("Period:N", sort=cfg.AVAILABILITY_PERIODS, title=None,
-                    axis=alt.Axis(domain=False, ticks=False, labelFontSize=13)),
+            y=alt.Y("Period:N", sort=cfg.AVAILABILITY_PERIODS, title=None, scale=alt.Scale(paddingInner=0.08),
+                    axis=alt.Axis(domain=False, ticks=False, labelFontSize=13, labelLimit=160)),
             tooltip=["Day", "Period", alt.Tooltip("Available:Q", title="Available"),
                      alt.Tooltip("Names:N", title="Who")],
         )
         heat = alt.layer(
-            base.mark_rect(cornerRadius=8, stroke="white", strokeWidth=5).encode(
+            base.mark_rect(cornerRadius=8).encode(
                 color=alt.Color("State:N", title=None, scale=alt.Scale(domain=[_MEETS, _SHORT],
                                                                        range=[_CRIMSON, _PALE_CRIMSON]),
                                 legend=alt.Legend(orient="top", direction="horizontal"))),
@@ -1160,7 +1216,7 @@ with tab_avail:
         st.altair_chart(heat, use_container_width=True)
         st.caption(f"People available in each slot; pale cells are short of the target ({av_target}). "
                    "Hover a slot to see who.")
-        with st.expander("👥 Who's available in each slot"):
+        with st.expander("Who's available in each slot", icon=":material/groups:"):
             who_tbl = cov.assign(Names=[", ".join(w) for w in cov["Who"]]).pivot(
                 index="Period", columns="Day", values="Names").reindex(index=cfg.AVAILABILITY_PERIODS,
                                                                        columns=days)
@@ -1178,7 +1234,7 @@ with tab_avail:
         st.caption(f"Pale bar: people available at some point · crimson bar: the weakest slot, marked short when "
                    f"it's under the dashed line (the target, {av_target} per slot).")
 
-    st.subheader("Staff availability", divider="gray")
+    _section("Staff availability", f"Each person's available slots by day and time, {av_session}.")
     if not resp.empty:
         look = st.text_input("Search staff", placeholder="Type part of a name", key="av_find",
                              label_visibility="collapsed")
@@ -1186,10 +1242,9 @@ with tab_avail:
         if pills.empty:
             st.info("Nobody matches — clear the search.")
         else:
-            st.caption(f"Each person's available slots by day and time, {av_session}. Hover a slot for details.")
             with st.container(height=560 if len(pills) > 15 else "content", border=len(pills) > 15):
                 st.altair_chart(_availability_pills(pills), use_container_width=False)
-    with st.expander("✍ Enter one person's availability", expanded=resp.empty):
+    with st.expander("Enter one person's availability", icon=":material/edit_calendar:", expanded=resp.empty):
         who = st.selectbox("Name", sorted(n for n in staff_names if n in in_view), index=None,
                            placeholder="Pick a person", key="av_who")
         if who:
@@ -1230,7 +1285,7 @@ with tab_avail:
 
     vis = avail_df[avail_df["Session"].isin([av_session, ""])]
     vis = vis[vis["Staff"].isin(in_view) | (vis["Staff"] == "")].sort_values("Staff")
-    with st.expander("✏️ Edit availability in a grid", expanded=resp.empty):
+    with st.expander("Edit availability in a grid", icon=":material/grid_on:", expanded=resp.empty):
         st.caption("One row per person for the session above; tick their slots. Hover a column for its time.")
         edit_table(
             AVAILABILITY, vis,

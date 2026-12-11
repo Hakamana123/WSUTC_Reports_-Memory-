@@ -1,5 +1,53 @@
 # App-wide theme: Western Sydney University crimson (#990033, WSU Digital
-# Brand Guidelines) for buttons, tabs, toggles and links. Light and dark
-# modes both follow the viewer's setting.
+# Brand Guidelines) for buttons, tabs, toggles and links, on quiet neutral
+# surfaces. Light and dark are both defined, so the app follows the viewer's
+# setting; dark mode uses a lighter crimson so it stays readable.
 [theme]
 primaryColor = "#990033"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFontWeights = [700, 650, 600, 600, 600, 600]
+headingFontSizes = ["2.1rem", "1.55rem", "1.2rem", "1.05rem", "1rem", "0.95rem"]
+baseFontSize = 15
+baseRadius = "0.6rem"
+buttonRadius = "0.5rem"
+showWidgetBorder = true
+showSidebarBorder = true
+metricValueFontSize = "1.9rem"
+metricValueFontWeight = 650
+linkColor = "#990033"
+linkUnderline = false
+
+[theme.light]
+primaryColor = "#990033"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f6f2f3"
+textColor = "#1f1a1c"
+borderColor = "#e7dfe2"
+dataframeBorderColor = "#ece5e8"
+dataframeHeaderBackgroundColor = "#f8f4f5"
+linkColor = "#990033"
+redColor = "#990033"
+
+[theme.light.sidebar]
+backgroundColor = "#f8f4f5"
+secondaryBackgroundColor = "#ffffff"
+
+[theme.dark]
+primaryColor = "#d6517a"
+backgroundColor = "#141113"
+secondaryBackgroundColor = "#221c1f"
+textColor = "#f3eef0"
+borderColor = "#3a3135"
+dataframeBorderColor = "#342c30"
+dataframeHeaderBackgroundColor = "#1d181b"
+linkColor = "#e47a9b"
+redColor = "#d6517a"
+
+[theme.dark.sidebar]
+backgroundColor = "#1a1518"
+secondaryBackgroundColor = "#141113"
+
+[client]
+# no Deploy button or developer menu items for viewers
+toolbarMode = "minimal"

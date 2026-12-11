@@ -71,7 +71,8 @@ For supervisors. Each person's **year in hours** against an annual target:
 their role's Direct Instruction (DI) hrs/wk × FTE × 36 teaching weeks — 576 h
 for a full-time Teacher (The College Enterprise Agreement 2022, Sch B 2.7).
 The sidebar picks the year and an "as at" date. The app's theme is WSU crimson
-(#990033, `.streamlit/config.toml`), which is also the colour for *over*. **Year plan**, **Calendar**
+(#990033, `.streamlit/config.toml`, with Inter and matching light and dark
+modes), which is also the colour for *over*. **Year plan**, **Calendar**
 and **History** are setup tabs, hidden until *Show setup tabs* is switched on
 in the sidebar; their data counts either way, and a year with nothing in the
 Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
