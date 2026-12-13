@@ -25,3 +25,17 @@ def test_page_runs(monkeypatch, data, showing, year):
         next(s for s in at.selectbox if s.label == "Showing").set_value(showing).run()
     assert not at.exception, [e.message for e in at.exception]
     assert not [s for s in at.sidebar.selectbox if s.label in ("Year", "Showing")]      # filters live at the top
+
+
+@pytest.mark.parametrize("data", ["empty", "staff", "subjects"])
+def test_page_runs_with_a_program_and_subject_picked(monkeypatch, data):
+    monkeypatch.setenv("WL_HARNESS_DATA", data)
+    at = AppTest.from_file(HARNESS, default_timeout=60)
+    at.run()
+    next(m for m in at.multiselect if m.label == "Program").set_value(["Business"]).run()
+    subject = next(s for s in at.selectbox if s.label == "Subject")
+    if subject.options:
+        subject.set_value(next(o for o in subject.options if "BUSM1047" in o).partition(" ")[0]).run()
+    for showing in ("S:AUT", "Y"):
+        next(s for s in at.selectbox if s.label == "Showing").set_value(showing).run()
+        assert not at.exception, (showing, [e.message for e in at.exception])

@@ -118,7 +118,7 @@ def calendar_fill(calendar: pd.DataFrame, yy: str) -> tuple[list[dict], dict[str
             start, weeks = cfg.BLOCK_DATES.get((s, b), ("", ""))
             if (s, b) not in have:
                 new.append({"Session": s, "Block": b, "Start date": start, "Teaching weeks": str(weeks)})
-    for _, r in calendar[calendar["Session"].map(lambda s: in_year(s, yy))].iterrows():
+    for _, r in calendar[calendar["Session"].map(lambda s: in_year(s, yy)).astype(bool)].iterrows():
         known = cfg.BLOCK_DATES.get((r["Session"], str(r["Block"]).strip()))
         if not known:
             continue
@@ -147,7 +147,7 @@ def calendar_blocks(calendar: pd.DataFrame, yy: str) -> list[dict]:
     """The year's blocks in order: {Session, Block, start (Timestamp | None), weeks}.
     A year with nothing in the Calendar uses the known dates in cfg.BLOCK_DATES."""
     rows = []
-    for _, r in calendar[calendar["Session"].map(lambda s: in_year(s, yy))].iterrows():
+    for _, r in calendar[calendar["Session"].map(lambda s: in_year(s, yy)).astype(bool)].iterrows():
         start = pd.to_datetime(r["Start date"], errors="coerce")
         rows.append({"Session": r["Session"], "Block": str(r["Block"]).strip(),
                      "start": None if pd.isna(start) else start, "weeks": num(r["Teaching weeks"])})

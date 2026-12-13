@@ -1976,8 +1976,9 @@ with tab_subj:
             st.rerun()
         c2.caption("From The College's Elective Subjects Guide (westernsydney.edu.au). Core subjects aren't "
                    "published, so add them below.")
+    # .astype(bool): on an empty table the mask would be an empty list of columns
     sl_vis = subj_df if not disc_filter else subj_df[subj_df["Programs"].map(
-        lambda v: any(wsub.in_program(v, p_) for p_ in disc_filter))]
+        lambda v: any(wsub.in_program(v, p_) for p_ in disc_filter)).astype(bool)]
     if disc_filter:
         st.caption("Subjects in " + ", ".join(disc_filter) + " (Program, at the top), and those open to all diplomas.")
     edit_table(
