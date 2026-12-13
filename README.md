@@ -72,7 +72,14 @@ Everything contestable is in `config.py`.
 For supervisors. Each person's **year in hours** against an annual target:
 their role's Direct Instruction (DI) hrs/wk × FTE × 36 teaching weeks — 576 h
 for a full-time Teacher (The College Enterprise Agreement 2022, Sch B 2.7).
-The sidebar picks the year and an "as at" date. The app's theme is WSU crimson
+**One filter bar** at the top, under the title, drives every tab: **Year**;
+**Showing** — a block (opens on the current block, or the next one in a
+break), a session (its blocks added up) or the whole year; **Program** (people
+teaching in it this year, and its subjects); **Supervisor**; and an optional
+**Subject** (its sessional pool on Subjects, and who can teach it in a
+Timetable slot). The Timetable works one block at a time (the current block
+when a session or the year is showing); Availability uses the block or
+session showing. The sidebar keeps only the "as at" date and saving. The app's theme is WSU crimson
 (#990033, `.streamlit/config.toml`, with Inter and matching light and dark
 modes), which is also the colour for *over*. **Year plan**, **Calendar**
 and **History** are setup tabs, hidden until *Show setup tabs* is switched on
@@ -134,17 +141,15 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   sheet, headers found by name; people matched by Employee No then name;
   new people added as Teacher (Ongoing); a newer version refreshes the
   plan fields. Warns about look-alike names and people on only one sheet.
-- **Dashboard** — opens on **Block**, with **Session** and **Year** a click
-  away. **Block** (the current block, or the next one in a break; pick any
-  other) and **Session** (its blocks added up): tiles for classes on the
+- **Dashboard** — follows **Showing**. A block or a session: tiles for classes on the
   Timetable, classes needing a teacher, people over their limit,
   sessionals booked and total hours; each person's hours as a bar against
   their allowance (role limit × FTE × the teaching weeks; casuals have
   none), coloured Over / Healthy / Light / Casual, with a table that adds
   their year status; who has nothing yet; and the classes needing a
-  teacher — click one to open its slot on the Timetable. **Year** is the
-  year view below.
-- **Dashboard → Year** — in sections. **Summary**: tiles for staff, on track /
+  teacher — click one to open its slot on the Timetable (and show its block).
+  The whole year shows the year view below.
+- **Dashboard, whole year** — in sections. **Summary**: tiles for staff, on track /
   over / under, hours this year and blocks over limit (each with a small
   chart across the blocks), HDA / other duties and summer hours.
   **Work patterns**: a dot per person per block (SU2, AB1–4, SB1–4, SU1),
@@ -181,11 +186,10 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   crimson where they're available, with a search box. The whole tab is in
   WSU crimson: solid = available / covered. Enter it one person at a time (a
   form like the survey's, which replaces their row) or tick it in the grid. One row per person per session; if there are two,
-  coverage counts the last and says so. Pick a **Block** to enter only
-  where one block differs (e.g. away in AB3): that row replaces the
-  session's for that block. **Campuses** each person teaches at (blank =
-  any) decide who counts as free on the Timetable. Respects the sidebar
-  filters.
+  coverage counts the last and says so. With a single block showing, answers
+  are entered for that block only, where it differs (e.g. away in AB3): that
+  row replaces the session's for that block. **Campuses** each person teaches at (blank =
+  any) decide who counts as free on the Timetable. Respects the filter bar.
 
 **Memory.** Ten tabs, created on first save: `wl_staff`, `wl_allocations`,
 `wl_adjustments`, `wl_calendar`, `wl_year_plans`, `wl_availability`, `wl_classes`, `wl_subjects`,

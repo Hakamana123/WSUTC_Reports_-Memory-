@@ -67,7 +67,8 @@ st.html("""<style>
 .wl-legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
 .wl-legend .wl-sep{width:1px;height:14px;background:currentColor;opacity:.2}
 </style>""")
-_head = st.container()      # filled in once the sidebar has picked the year
+_head = st.container()      # filled in once the filters are picked
+_bar = st.container()       # the filters: one place for everything the tabs show
 _limits = " · ".join(
     f"{r} {v:g}"
     for r, v in cfg.ROLES.items() if v is not None
@@ -200,24 +201,74 @@ years = sorted(
     | {f"{y % 100:02d}" for y in (this_year - 1, this_year, this_year + 1)}
 )
 
-st.sidebar.subheader(":material/tune: View", anchor=False)
-default_yy = default_session.partition(" ")[0]
-yy = st.sidebar.selectbox("Year", years, index=years.index(default_yy) if default_yy in years else 0,
-                          format_func=lambda y: f"20{y}")
-year_sessions = rules.year_sessions(yy)
-new_row_session = default_session if default_session in year_sessions else year_sessions[0]
+st.sidebar.subheader(":material/settings: Settings", anchor=False)
 as_at = pd.Timestamp(st.sidebar.date_input(
     "As at", dt.date.today(), format="DD/MM/YYYY",
-    help="Hours to date count the teaching weeks up to and including this day.",
+    help="Today, unless you want to look back or ahead. Decides the current block, and hours to date "
+    "count the teaching weeks up to and including this day.",
 ))
-supervisors = sorted({s for s in staff_df["Supervisor"] if s})
-sup_filter = st.sidebar.multiselect("Supervisor", supervisors, help="Show the staff you supervise.")
+default_yy = default_session.partition(" ")[0]
+SESSION_NAMES = {"AUT": "Autumn", "SPR": "Spring", "SUM": "Summer"}
+
+
+def _default_block_for(yy_: str) -> str:
+    """The block running at the As at date, else the next one to start, else
+    Autumn block 1 — where the page opens."""
+    yb = wtt.year_blocks(yy_)
+    starts = {(c["Session"], c["Block"]): c["start"] for c in rules.calendar_blocks(cal_df, yy_)
+              if c["start"] is not None}
+    upcoming = [b["Label"] for b in sorted(yb, key=lambda b: starts.get((b["Session"], b["Block"]), pd.Timestamp.max))
+                if starts.get((b["Session"], b["Block"]), pd.Timestamp.min) >= as_at.normalize()]
+    return rules.current_block(cal_df, yy_, as_at) or (upcoming[0] if upcoming else "AB1")
+
+
+def _period_label(p: str) -> str:
+    kind, _, v = p.partition(":")
+    if kind == "B":
+        return f"{v} · {cfg.BLOCK_NAMES[v]}"
+    if kind == "S":
+        return f"{SESSION_NAMES.get(v, v)} session · " + " + ".join(lb for s_, b_, lb in cfg.GRID_BLOCKS if s_ == v)
+    return "Whole year"
+
+
+with _bar:
+    f_year, f_per, f_prog, f_sup, f_subj = st.columns([0.9, 2.8, 1.9, 1.6, 2.6], vertical_alignment="bottom")
+yy = f_year.selectbox("Year", years, index=years.index(default_yy) if default_yy in years else 0,
+                      format_func=lambda y: f"20{y}", key="wl_year")
+year_sessions = rules.year_sessions(yy)
+new_row_session = default_session if default_session in year_sessions else year_sessions[0]
+
+default_lb = _default_block_for(yy)
+period_opts = [f"B:{lb}" for lb in rules.grid_labels()] + [f"S:{s_}" for s_ in cfg.SESSIONS] + ["Y"]
+period = f_per.selectbox(
+    "Showing", period_opts, index=period_opts.index(f"B:{default_lb}"), format_func=_period_label,
+    key=f"wl_period_{yy}",
+    help="A block, a session (its blocks added up) or the whole year. Opens on the block running now, or the "
+    "next one in a break. The Timetable and Availability work one block or session at a time.",
+)
+p_kind = {"B": "block", "S": "session", "Y": "year"}[period[0]]
+p_labels = ([period[2:]] if p_kind == "block" else rules.grid_labels() if p_kind == "year"
+            else [lb for s_, b_, lb in cfg.GRID_BLOCKS if s_ == period[2:]])
+# the one block the Timetable shows: the block picked, else the current block if it's in the period
+focus_lb = p_labels[0] if p_kind == "block" else (default_lb if default_lb in p_labels else p_labels[0])
+
 disciplines = sorted(set(cfg.DISCIPLINES) | {d for d in teach_df["Discipline"] if d}
                      | {d for d in staff_df["Home discipline"] if d})
-disc_filter = st.sidebar.multiselect(
-    "Program", disciplines,
-    help="Show anyone teaching in these programs this year — with their "
-    "whole load, including hours in other programs.",
+disc_filter = f_prog.multiselect(
+    "Program", disciplines, key="wl_prog", placeholder="All programs",
+    help="People teaching in these programs this year (with their whole load), and these programs' subjects.",
+)
+supervisors = sorted({s for s in staff_df["Supervisor"] if s})
+sup_filter = f_sup.multiselect("Supervisor", supervisors, key="wl_sup", placeholder="Everyone",
+                               help="The staff these people supervise.")
+subj_opts = [c for c in subj_labels if not disc_filter or any(wsub.in_program(
+    subj_df.loc[subj_df["Code"].map(wsub.norm_code) == c, "Programs"].iloc[0], p_) for p_ in disc_filter)]
+if st.session_state.get("wl_subject") not in subj_opts:
+    st.session_state.pop("wl_subject", None)      # e.g. no longer in the programs picked
+bar_subject = f_subj.selectbox(
+    "Subject", subj_opts, index=None, format_func=lambda c: subj_labels.get(c, c), key="wl_subject",
+    placeholder="Any subject",
+    help="Optional. Subjects: its sessional pool. Timetable: who can teach it in a slot.",
 )
 
 st.sidebar.divider()
@@ -261,7 +312,7 @@ with _head:
     if n_changed or n_removed:
         st.warning(
             f"{n_changed} row(s) changed" + (f", {n_removed} removed" if n_removed else "")
-            + " — not yet saved." + ("" if by else " Enter your name in the sidebar to save."),
+            + " — not yet saved." + ("" if by else " Enter your name under Saving in the sidebar to save."),
             icon=":material/edit_note:",
         )
 with save_col:
@@ -461,25 +512,11 @@ def _fmt_load(h: float, lim: float | None) -> str:
     return f"{h:,.0f} h (no limit)" if lim is None else f"{h:,.0f} of {lim:,.0f} h"
 
 
-def _default_block() -> str:
-    """The block running at the As at date, else the next one to start, else
-    Autumn block 1 — where the Dashboard and Timetable open."""
-    yb = wtt.year_blocks(yy)
-    starts = {(c["Session"], c["Block"]): c["start"] for c in rules.calendar_blocks(cal_df, yy) if c["start"] is not None}
-    upcoming = [b["Label"] for b in sorted(yb, key=lambda b: starts.get((b["Session"], b["Block"]), pd.Timestamp.max))
-                if starts.get((b["Session"], b["Block"]), pd.Timestamp.min) >= pd.Timestamp(as_at).normalize()]
-    return rules.current_block(cal_df, yy, as_at) or (upcoming[0] if upcoming else "AB1")
-
-
 # ---------------------------------------------------------------- dashboard
 with tab_dash:
     blocks = rules.calendar_blocks(cal_df, yy)
     cal_weeks = sum(b["weeks"] for b in blocks)
-    d_view = st.segmented_control(
-        "View", ["Block", "Session", "Year"], default="Block", key="dash_view", label_visibility="collapsed",
-        help="Block: one block's load and open classes. Session: its blocks added up. Year: targets, work "
-        "patterns and the year grid.",
-    ) or "Block"
+    d_view = {"block": "Block", "session": "Session", "year": "Year"}[p_kind]
     if d_view == "Year":
         summary = rules.summarise_year(staff_df, teach_df, adj_df, cal_df, yy, as_at, plans_df)
         if not summary.empty:
@@ -491,7 +528,7 @@ with tab_dash:
             st.info("Start on the Staff tab — add the people you supervise, then their teaching on "
                     "Teaching.")
         elif summary.empty:
-            st.info("Nobody matches the filters in the sidebar.")
+            st.info("Nobody matches the filters at the top.")
         else:
             if not blocks:
                 st.warning(f"No blocks in the Calendar for 20{yy} and no known dates on file — every hour "
@@ -848,24 +885,12 @@ with tab_dash:
             )
     else:
         yb_d = {b["Label"]: b for b in wtt.year_blocks(yy)}
-        d_default = _default_block()
+        d_labels = p_labels
         if d_view == "Block":
-            d_lb = st.segmented_control(
-                "Block", list(yb_d), default=d_default, key=f"dash_block_{yy}",
-                help=" · ".join(f"{lb} = {b['Name']}" for lb, b in yb_d.items()),
-            ) or d_default
-            d_labels = [d_lb]
-            d_title = f"{yb_d[d_lb]['Name']} · {yb_d[d_lb]['Session']}"
+            d_title = f"{yb_d[focus_lb]['Name']} · {yb_d[focus_lb]['Session']}"
             d_word = "this block"
         else:
-            ses_default = next(s for s, b, lb in cfg.GRID_BLOCKS if lb == d_default)
-            d_ses = st.segmented_control(
-                "Session", cfg.SESSIONS, default=ses_default, key=f"dash_ses_{yy}",
-                format_func=lambda s: {"AUT": "Autumn", "SPR": "Spring", "SUM": "Summer"}.get(s, s),
-                help="A session's blocks added up. Summer is block 2 (January) and block 1 (November).",
-            ) or ses_default
-            d_labels = [lb for s, b, lb in cfg.GRID_BLOCKS if s == d_ses]
-            d_title = f"{ {'AUT': 'Autumn', 'SPR': 'Spring', 'SUM': 'Summer'}.get(d_ses, d_ses)} session · {yy} {d_ses}"
+            d_title = f"{SESSION_NAMES.get(period[2:], period[2:])} session · {yy} {period[2:]}"
             d_word = "this session"
         d_keys = {(f"{yy} {s}", b): lb for s, b, lb in cfg.GRID_BLOCKS if lb in d_labels}
 
@@ -946,8 +971,11 @@ with tab_dash:
                             "What": st.column_config.TextColumn("Teaching and duties", width="large"),
                         },
                     )
-            if idle:
+            if idle and len(idle) <= 12:
                 st.caption(f"Nothing {d_word} yet: " + ", ".join(idle))
+            elif idle:
+                with st.expander(f"{len(idle)} people with nothing {d_word} yet", icon=":material/person_off:"):
+                    st.write(", ".join(idle))
 
             _section("Classes needing a teacher", "Click one to open its slot on the Timetable tab.")
             if d_open.empty:
@@ -961,23 +989,31 @@ with tab_dash:
                     _l=[rules.grid_labels().index(d_keys[(s, b)]) for s, b in zip(d_open["Session"], d_open["Block"])],
                     _d=d_open["Day"].map(dd), _t=d_open["Time"].map(pp),
                 ).sort_values(["_l", "_d", "_t"]).reset_index(drop=True)
-                ev_o = st.dataframe(
+                ov_key = f"dash_open_{st.session_state.get('dash_open_k', 0)}"
+
+                def _open_slot(key=ov_key, frame=ov):
+                    # runs before the rerun, so it can set the Showing filter at the top
+                    rows = st.session_state[key]["selection"]["rows"]
+                    if not rows:
+                        return
+                    r_ = frame.iloc[rows[0]]
+                    st.session_state[f"wl_period_{yy}"] = f"B:{r_['Blk']}"
+                    st.session_state["tt_slot"] = (r_["Day"], r_["Time"])
+                    st.session_state["tt_grid_k"] = st.session_state.get("tt_grid_k", 0) + 1
+                    # a fresh table next time, so the pick isn't applied again
+                    st.session_state["dash_open_k"] = st.session_state.get("dash_open_k", 0) + 1
+                    st.session_state["dash_open_msg"] = (
+                        f"Opened {r_['Blk']} {cfg.AVAILABILITY_DAYS.get(r_['Day'], r_['Day'])} {r_['Time']} "
+                        "on the **Timetable** tab — go there to assign a teacher.")
+
+                st.dataframe(
                     ov[["Blk", "Day", "Time", "Campus", "Subject", "Discipline"]], hide_index=True,
-                    use_container_width=True, on_select="rerun", selection_mode="single-row",
-                    key=f"dash_open_{st.session_state.get('dash_open_k', 0)}",
+                    use_container_width=True, on_select=_open_slot, selection_mode="single-row", key=ov_key,
                     column_config={"Blk": st.column_config.TextColumn("Block", width="small"),
                                    "Discipline": st.column_config.TextColumn("Program")},
                 )
-                if ev_o and ev_o.selection.rows:
-                    r_ = ov.iloc[ev_o.selection.rows[0]]
-                    st.session_state[f"tt_block_{yy}"] = r_["Blk"]
-                    st.session_state["tt_slot"] = (r_["Day"], r_["Time"])
-                    st.session_state["tt_grid_k"] = st.session_state.get("tt_grid_k", 0) + 1
-                    # a fresh table next time, so the pick isn't applied again on every rerun
-                    st.session_state["dash_open_k"] = st.session_state.get("dash_open_k", 0) + 1
-                    st.success(f"Opened {r_['Blk']} {cfg.AVAILABILITY_DAYS.get(r_['Day'], r_['Day'])} "
-                               f"{r_['Time']} on the **Timetable** tab — go there to assign a teacher.",
-                               icon=":material/calendar_view_week:")
+            if st.session_state.get("dash_open_msg"):
+                st.success(st.session_state.pop("dash_open_msg"), icon=":material/calendar_view_week:")
 
     gaps = rules.calendar_gaps(teach_df, adj_df, cal_df, yy)
     if gaps:
@@ -1378,16 +1414,17 @@ def _availability_pills(resp: pd.DataFrame):
 
 
 with tab_avail:
-    a1, a3, a2, _ = st.columns([1, 1, 1, 1])
-    av_session = a1.selectbox("Session", year_sessions, index=year_sessions.index(new_row_session),
-                              key="av_session")
-    av_block = a3.selectbox(
-        "Block", [wavail.ALL] + cfg.SESSION_BLOCKS[av_session.partition(" ")[2]], key="av_block",
-        format_func=lambda b: "Whole session" if b == wavail.ALL else f"Block {b}",
-        help="Availability is entered for the whole session; enter it for one block only where it differs "
-        "(e.g. away for a block). That block then uses it instead.",
-    )
+    _fs, _fb = next((s_, b_) for s_, b_, lb in cfg.GRID_BLOCKS if lb == focus_lb)
+    av_session = f"{yy} {period[2:]}" if p_kind == "session" else f"{yy} {_fs}"
+    av_block = _fb if p_kind == "block" else wavail.ALL
     av_when = av_session if av_block == wavail.ALL else f"{av_session} block {av_block}"
+    a2, a1 = st.columns([1, 3], vertical_alignment="bottom")
+    a1.caption(
+        f"**{av_when}**" + (" — a block's own answers replace the session's where someone entered them. Pick "
+                            "the session under **Showing** to enter answers for the whole session."
+                            if av_block != wavail.ALL else
+                            " — pick a single block under **Showing** to enter answers for just that block.")
+    )
     av_target = int(a2.number_input(
         "Target staff per slot", min_value=1, max_value=50, step=1, value=cfg.AVAILABILITY_TARGET,
         key="av_target", help="A slot with fewer people available than this is short.",
@@ -1406,7 +1443,7 @@ with tab_avail:
     )
     t = st.columns(4)
     t[0].metric("Respondents", f"{summ.respondents} of {summ.respondents + len(missing)}", border=True,
-                help="Staff in view (sidebar filters, active only) with availability for this session.")
+                help="Staff in view (filters at the top, active only) with availability for this session.")
     t[1].metric("Slots below target", f"{summ.below_target} / {summ.slots}", border=True,
                 help=f"Slots with fewer than {av_target} people available.")
     t[2].metric("Thinnest slot", summ.thinnest, border=True,
@@ -1553,12 +1590,11 @@ with tab_avail:
 with tab_tt:
     yb = wtt.year_blocks(yy)
     by_lb = {b["Label"]: b for b in yb}
-    now_lb = _default_block()
+    tt_lb = focus_lb
     c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
-    tt_lb = c1.segmented_control(
-        "Block", list(by_lb), default=now_lb, key=f"tt_block_{yy}",
-        help=" · ".join(f"{lb} = {b['Name']}" for lb, b in by_lb.items()),
-    ) or now_lb
+    if p_kind != "block":
+        c1.caption(f"The Timetable shows one block at a time — {tt_lb} here. Pick a block under **Showing** "
+                   "at the top to see another.")
     tt_camp = c2.selectbox("Campus", ["All campuses"] + campuses, key="tt_campus")
     tt_campus = None if tt_camp == "All campuses" else tt_camp
     tb = by_lb[tt_lb]
@@ -1583,7 +1619,7 @@ with tab_tt:
     for x in wtt.clashes(blk_classes):
         st.warning(f"Double-booked: {x}.", icon=":material/event_busy:")
     if not people_names:
-        st.info("Nobody matches the filters in the sidebar.")
+        st.info("Nobody matches the filters at the top.")
     else:
         sg = wtt.slot_grid(blk_classes, tt_resp, people_names, tt_campus)
 
@@ -1651,8 +1687,10 @@ with tab_tt:
                 q_opts = in_slot_codes + [c for c in subj_labels if c not in in_slot_codes]
                 q1, q2 = st.columns([3, 1], vertical_alignment="bottom")
                 q_code = q1.selectbox(
-                    "Who can teach", q_opts, index=0 if in_slot_codes else None, format_func=_subject_text,
-                    placeholder="Pick a subject to see who can teach it", key=f"tt_q_{tt_lb}_{day_}_{per_}",
+                    "Who can teach", q_opts, format_func=_subject_text,
+                    index=(q_opts.index(bar_subject) if bar_subject in q_opts else 0 if in_slot_codes else None),
+                    placeholder="Pick a subject to see who can teach it",
+                    key=f"tt_q_{tt_lb}_{day_}_{per_}_{bar_subject}",
                     help="Approved / Interested come from the Subjects tab; Taught before from any timetable or "
                     "teaching line for the subject.")
                 only_cas = q2.toggle("Sessionals only", key="tt_cas")
@@ -1843,7 +1881,7 @@ with tab_person:
 # ---------------------------------------------------------------- subjects
 with tab_subj:
     _section(
-        "Sessional pool", "Pick a subject to see everyone who can teach it, and whether they're free.",
+        "Sessional pool", "Everyone who can teach the Subject picked at the top, and whether they're free in the block showing.",
         help="**Approved** and **Interested** are set here or on a person's People tab. **Taught before** is "
         "anyone with a timetabled class or teaching line whose subject starts with the code, in any year. "
         "Availability, campuses and hours are for the block you pick. Nothing is saved until you press Save.",
@@ -1852,21 +1890,13 @@ with tab_subj:
         st.info("No subjects yet. Add them under **Subject list** below — or add The College's published "
                 "electives with one click.", icon=":material/menu_book:")
     else:
-        s1, s2, s3 = st.columns([3, 2, 1], vertical_alignment="bottom")
-        sp_prog = s2.selectbox("Program", ["All programs"] + disciplines, key="sp_prog")
-        sp_codes = [c for c in subj_labels if sp_prog == "All programs" or wsub.in_program(
-            subj_df.loc[subj_df["Code"].map(wsub.norm_code) == c, "Programs"].iloc[0], sp_prog)]
-        sp_code = s1.selectbox("Subject", sp_codes, index=None, format_func=_subject_text,
-                               placeholder="Pick or type a subject", key="sp_code")
-        sp_cas = s3.toggle("Sessionals only", value=True, key="sp_cas")
-
-        if sp_code:
+        sp_code = bar_subject
+        sp_cas = st.toggle("Sessionals only", value=True, key="sp_cas")
+        if not sp_code:
+            st.info("Pick a **Subject** at the top of the page to see who can teach it.", icon=":material/arrow_upward:")
+        else:
             yb_s = wtt.year_blocks(yy)
-            lb_s = st.selectbox(
-                "Block", [b["Label"] for b in yb_s], key=f"sp_block_{yy}",
-                index=next((i for i, b in enumerate(yb_s) if b["Label"] == rules.current_block(cal_df, yy, as_at)), 1),
-                format_func=lambda lb: f"{lb} · {cfg.BLOCK_NAMES[lb]}",
-            )
+            lb_s = focus_lb
             b_s = next(b for b in yb_s if b["Label"] == lb_s)
             resp_s, _ = wavail.responses(avail_df, b_s["Session"], block=b_s["Block"])
             resp_s = resp_s.set_index("Staff")
@@ -1946,9 +1976,10 @@ with tab_subj:
             st.rerun()
         c2.caption("From The College's Elective Subjects Guide (westernsydney.edu.au). Core subjects aren't "
                    "published, so add them below.")
-    sl_prog = st.selectbox("Show program", ["All programs"] + disciplines, key="sl_prog")
-    sl_vis = subj_df if sl_prog == "All programs" else subj_df[subj_df["Programs"].map(
-        lambda v: wsub.in_program(v, sl_prog))]
+    sl_vis = subj_df if not disc_filter else subj_df[subj_df["Programs"].map(
+        lambda v: any(wsub.in_program(v, p_) for p_ in disc_filter))]
+    if disc_filter:
+        st.caption("Subjects in " + ", ".join(disc_filter) + " (Program, at the top), and those open to all diplomas.")
     edit_table(
         SUBJECTS, sl_vis.assign(_c=sl_vis["Code"].map(wsub.norm_code)).sort_values("_c").drop(columns="_c"),
         column_config={
@@ -1962,7 +1993,7 @@ with tab_subj:
         },
         order=SUBJECTS.columns,
         defaults={"Active": "TRUE", "Type": "Core",
-                  "Programs": "" if sl_prog == "All programs" else sl_prog},
+                  "Programs": disc_filter[0] if len(disc_filter) == 1 else ""},
         key="ed_subjects",
     )
 
