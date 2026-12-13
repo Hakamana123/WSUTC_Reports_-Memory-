@@ -30,7 +30,7 @@ def block_of(value) -> str:
 
 
 def campus_list(value) -> list[str]:
-    """ "Campus A; Online" → ["Campus A", "Online"]; blank = [] (any campus)."""
+    """ "Parramatta; Liverpool" → ["Parramatta", "Liverpool"]; blank = [] (any campus)."""
     return [c.strip() for c in str(value).replace(",", ";").split(";")
             if c.strip() and c.strip().lower() not in ("nan", "none")]
 

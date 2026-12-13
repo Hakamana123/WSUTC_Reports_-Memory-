@@ -106,8 +106,8 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   classes in the same slot is flagged as double-booked. A class is one slot
   a week, `workload_config.CLASS_HOURS` (3) DI hrs/wk for its block, unless
   its row says otherwise; assigned classes count in the workload
-  everywhere. Campuses are `workload_config.CAMPUSES` (placeholders — rename
-  there).
+  everywhere. Campuses are `workload_config.CAMPUSES`: Parramatta, Kingswood,
+  Bankstown, Campbelltown and Liverpool.
 - **Subjects** — **Sessional pool**: pick a subject (optionally narrowed
   by program) to list everyone who can teach it — **Approved**,
   **Interested** (both set here or on People) or **Taught before** (any

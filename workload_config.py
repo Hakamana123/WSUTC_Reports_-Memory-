@@ -193,10 +193,10 @@ AVAILABILITY_SLOTS: list[str] = [f"{d} {p}" for d in AVAILABILITY_DAYS for p in 
 AVAILABILITY_BLOCKS: list[str] = ["All", "1", "2", "3", "4"]
 
 # --- Timetable ---------------------------------------------------------------
-# Where classes run. PLACEHOLDERS: rename to the real campuses here (anything
-# already in the Sheet is offered as well). Availability can name the
-# campuses someone teaches at; blank = any.
-CAMPUSES: list[str] = ["Campus A", "Campus B", "Campus C", "Online"]
+# Where The College's classes run (anything else already in the Sheet is
+# offered as well). Availability can name the campuses someone teaches at;
+# blank = any.
+CAMPUSES: list[str] = ["Parramatta", "Kingswood", "Bankstown", "Campbelltown", "Liverpool"]
 
 # A class is one slot a week, so one class = this many DI hrs/wk unless its
 # row says otherwise. Several classes can share a slot, each with its own
