@@ -442,373 +442,540 @@ _OTHER = "Other allocated"
 _OTHER_COLOUR = "#c7c7c7"
 
 
+def _block_limits(label: str) -> tuple[dict[str, float], dict[str, float | None]]:
+    """({name: hours in the block}, {name: the role's allowance for it}) for
+    every active person, from the year grid (teaching + duties)."""
+    g_all, _ = rules.year_grid(staff_df, teach_df, adj_df, cal_df, yy)
+    hrs = {n: (0.0 if h is None or pd.isna(h) else float(h)) for n, h in zip(g_all["Staff"], g_all[f"{label} h"])}
+    s_, b_ = next((s, b) for s, b, lb in cfg.GRID_BLOCKS if lb == label)
+    weeks = next((c["weeks"] for c in rules.calendar_blocks(cal_df, yy)
+                  if c["Session"] == f"{yy} {s_}" and c["Block"] == b_), 0.0)
+    lim = {}
+    for r in staff_df.to_dict("records"):
+        per_wk = rules.role_limit(r["Role"], rules.fte(r["FTE"]))
+        lim[r["Staff"]] = None if per_wk is None else per_wk * weeks
+    return hrs, lim
+
+
+def _fmt_load(h: float, lim: float | None) -> str:
+    return f"{h:,.0f} h (no limit)" if lim is None else f"{h:,.0f} of {lim:,.0f} h"
+
+
+def _default_block() -> str:
+    """The block running at the As at date, else the next one to start, else
+    Autumn block 1 — where the Dashboard and Timetable open."""
+    yb = wtt.year_blocks(yy)
+    starts = {(c["Session"], c["Block"]): c["start"] for c in rules.calendar_blocks(cal_df, yy) if c["start"] is not None}
+    upcoming = [b["Label"] for b in sorted(yb, key=lambda b: starts.get((b["Session"], b["Block"]), pd.Timestamp.max))
+                if starts.get((b["Session"], b["Block"]), pd.Timestamp.min) >= pd.Timestamp(as_at).normalize()]
+    return rules.current_block(cal_df, yy, as_at) or (upcoming[0] if upcoming else "AB1")
+
+
 # ---------------------------------------------------------------- dashboard
 with tab_dash:
-    summary = rules.summarise_year(staff_df, teach_df, adj_df, cal_df, yy, as_at, plans_df)
-    if not summary.empty:
-        summary = summary[summary["Staff"].isin(in_view)]
     blocks = rules.calendar_blocks(cal_df, yy)
     cal_weeks = sum(b["weeks"] for b in blocks)
+    d_view = st.segmented_control(
+        "View", ["Block", "Session", "Year"], default="Block", key="dash_view", label_visibility="collapsed",
+        help="Block: one block's load and open classes. Session: its blocks added up. Year: targets, work "
+        "patterns and the year grid.",
+    ) or "Block"
+    if d_view == "Year":
+        summary = rules.summarise_year(staff_df, teach_df, adj_df, cal_df, yy, as_at, plans_df)
+        if not summary.empty:
+            summary = summary[summary["Staff"].isin(in_view)]
+        blocks = rules.calendar_blocks(cal_df, yy)
+        cal_weeks = sum(b["weeks"] for b in blocks)
 
-    if staff_df.empty:
-        st.info("Start on the Staff tab — add the people you supervise, then their teaching on "
-                "Teaching.")
-    elif summary.empty:
-        st.info("Nobody matches the filters in the sidebar.")
-    else:
-        if not blocks:
-            st.warning(f"No blocks in the Calendar for 20{yy} and no known dates on file — every hour "
-                       "counts as zero until they're entered (sidebar: Show setup tabs).")
+        if staff_df.empty:
+            st.info("Start on the Staff tab — add the people you supervise, then their teaching on "
+                    "Teaching.")
+        elif summary.empty:
+            st.info("Nobody matches the filters in the sidebar.")
+        else:
+            if not blocks:
+                st.warning(f"No blocks in the Calendar for 20{yy} and no known dates on file — every hour "
+                           "counts as zero until they're entered (sidebar: Show setup tabs).")
 
-        grid, load = rules.year_grid(staff_df, teach_df, adj_df, cal_df, yy)
-        load = {k: v for k, v in load.items() if k[0] in set(summary["Staff"])}
-        over = rules.over_limit(load)
+            grid, load = rules.year_grid(staff_df, teach_df, adj_df, cal_df, yy)
+            load = {k: v for k, v in load.items() if k[0] in set(summary["Staff"])}
+            over = rules.over_limit(load)
 
-        labels = rules.grid_labels()
-        in_view_grid = grid[grid["Staff"].isin(summary["Staff"])]
-        per_block = [float(pd.to_numeric(in_view_grid[f"{lb} h"], errors="coerce").sum()) for lb in labels]
-        over_per_block = [sum(1 for _, lb_ in over if lb_ == lb) for lb in labels]
-        summer = summary["Summer hrs needed"].fillna(0)
-        confirmed = summer[summary["Likelihood"] == "Confirmed"].sum()
-        n = summary["Status"].value_counts()
+            labels = rules.grid_labels()
+            in_view_grid = grid[grid["Staff"].isin(summary["Staff"])]
+            per_block = [float(pd.to_numeric(in_view_grid[f"{lb} h"], errors="coerce").sum()) for lb in labels]
+            over_per_block = [sum(1 for _, lb_ in over if lb_ == lb) for lb in labels]
+            summer = summary["Summer hrs needed"].fillna(0)
+            confirmed = summer[summary["Likelihood"] == "Confirmed"].sum()
+            n = summary["Status"].value_counts()
 
-        _section("Summary", f"Everyone in view, projected to the end of 20{yy}.")
-        r1, r2 = st.columns(4), st.columns(4)
-        r1[0].metric("Staff", len(summary), border=True)
-        r1[1].metric(rules.STATUS_ON, int(n.get(rules.STATUS_ON, 0)), border=True,
-                     help=f"Projected year within ±{cfg.ON_TRACK_TOLERANCE:.0%} of the target.")
-        r1[2].metric(rules.STATUS_OVER, int(n.get(rules.STATUS_OVER, 0)), border=True)
-        r1[3].metric(rules.STATUS_UNDER, int(n.get(rules.STATUS_UNDER, 0)), border=True)
-        r2[0].metric("Hours this year", f"{summary['Total'].sum():,.0f}", border=True,
-                     chart_data=per_block, chart_type="area",
-                     help="Projected hours across everyone shown. Chart: hours in each block, SU2 → SU1 "
-                     "(other allocated hours have no block, so aren't in it).")
-        r2[1].metric("Blocks over limit", len(over), border=True, chart_data=over_per_block, chart_type="bar",
-                     help="Blocks where someone's hours (teaching + duties) are above their role's limit × FTE "
-                     "× the block's weeks — even if their year is on track. Casuals have no limit. "
-                     "Chart: how many in each block, SU2 → SU1.")
-        r2[2].metric(f"{rules.DUTIES} (h)", f"{summary['Duties'].sum():,.0f}", border=True, height="stretch",
-                     help="Higher duties and other duties across everyone shown, for the year.")
-        r2[3].metric("Summer hrs needed", f"{summer.sum():,.0f}", border=True, height="stretch",
-                     delta=f"{confirmed:,.0f} confirmed" if summer.sum() else None, delta_color="off",
-                     help="From the Year plan: summer teaching hours needed to make up underloads.")
+            _section("Summary", f"Everyone in view, projected to the end of 20{yy}.")
+            r1, r2 = st.columns(4), st.columns(4)
+            r1[0].metric("Staff", len(summary), border=True)
+            r1[1].metric(rules.STATUS_ON, int(n.get(rules.STATUS_ON, 0)), border=True,
+                         help=f"Projected year within ±{cfg.ON_TRACK_TOLERANCE:.0%} of the target.")
+            r1[2].metric(rules.STATUS_OVER, int(n.get(rules.STATUS_OVER, 0)), border=True)
+            r1[3].metric(rules.STATUS_UNDER, int(n.get(rules.STATUS_UNDER, 0)), border=True)
+            r2[0].metric("Hours this year", f"{summary['Total'].sum():,.0f}", border=True,
+                         chart_data=per_block, chart_type="area",
+                         help="Projected hours across everyone shown. Chart: hours in each block, SU2 → SU1 "
+                         "(other allocated hours have no block, so aren't in it).")
+            r2[1].metric("Blocks over limit", len(over), border=True, chart_data=over_per_block, chart_type="bar",
+                         help="Blocks where someone's hours (teaching + duties) are above their role's limit × FTE "
+                         "× the block's weeks — even if their year is on track. Casuals have no limit. "
+                         "Chart: how many in each block, SU2 → SU1.")
+            r2[2].metric(f"{rules.DUTIES} (h)", f"{summary['Duties'].sum():,.0f}", border=True, height="stretch",
+                         help="Higher duties and other duties across everyone shown, for the year.")
+            r2[3].metric("Summer hrs needed", f"{summer.sum():,.0f}", border=True, height="stretch",
+                         delta=f"{confirmed:,.0f} confirmed" if summer.sum() else None, delta_color="off",
+                         help="From the Year plan: summer teaching hours needed to make up underloads.")
 
-        f1, f2 = st.columns([1, 2])
-        find = f1.text_input("Find a person", placeholder="Type part of a name", key="wl_find",
-                             help="Narrows the work patterns, grid and tables to matching names.")
-        status_filter = f2.multiselect(
-            "Show", rules.STATUSES, placeholder="Everyone — or pick a status",
-            help="Filter the work patterns, grid and tables by status.",
-        )
-        shown = summary[summary["Status"].isin(status_filter)] if status_filter else summary
-        if find.strip():
-            shown = shown[shown["Staff"].str.contains(find.strip(), case=False, regex=False)]
-        if shown.empty:
-            st.info("Nobody matches — clear the search or the status filter.")
-
-        # the year grid: one row per person, one column per block in calendar
-        # order — the block's total hours, then what they do — tinted by how
-        # full the block is; then the year against the target
-        now = rules.current_block(cal_df, yy, as_at)
-        totals = shown.drop_duplicates("Staff").set_index("Staff")[["Target", "Total", "Variance", "Status", "Now"]]
-        g = (grid[grid["Staff"].isin(shown["Staff"])].drop_duplicates("Staff").join(totals, on="Staff")
-             .sort_values("Staff").reset_index(drop=True))
-
-        # work patterns: a dot per person per block, coloured by how full it is
-        _section(
-            "Work patterns", "How full each person's blocks are, and where they stand now.",
-            help="Each dot is a block someone works in, against their role's limit × FTE × the block's weeks: "
-            f"healthy ({cfg.BLOCK_HEALTHY_FROM:.0%}–100 %), light (under {cfg.BLOCK_HEALTHY_FROM:.0%}), over, "
-            "or casual (no limit). An empty block is normal — nobody teaches every block."
-            + (f" The shaded column is the current block ({now})." if now else "")
-            + f" **Now** is where each person stands at the As at date ({as_at:%d/%m/%Y}): hours so far against "
-            "the target spread evenly over the year's teaching weeks (±"
-            f"{cfg.PACE_TOLERANCE:.0%} = on pace), and whether the hours left still fit in the weeks to come.",
-        )
-        _legend(("Blocks", [(b_, c_) for b_, c_ in cfg.BAND_COLOURS.items()]),
-                ("Now", [(_plain(p_), rules.PACE_COLOURS[p_]) for p_ in rules.PACES]))
-        bands = list(cfg.BAND_COLOURS)
-        dots = pd.DataFrame([
-            {"Staff": name, "Block": lb, "Band": rules.block_band(load[(name, lb)]),
-             "Hours": float(g.at[i, f"{lb} h"]), "What": g.at[i, lb],
-             "Of limit": "no limit" if load[(name, lb)] is None else f"{load[(name, lb)]:.0%}"}
-            for i, name in g["Staff"].items() for lb in labels if (name, lb) in load
-        ], columns=["Staff", "Block", "Band", "Hours", "What", "Of limit"])
-        y = alt.Y("Staff:N", sort=list(g["Staff"]), title=None, scale=alt.Scale(paddingInner=0.08),
-                  axis=alt.Axis(labelLimit=220, domain=False, ticks=False))
-        x = alt.X("Block:N", sort=labels, title=None, scale=alt.Scale(paddingInner=0.06),
-                  axis=alt.Axis(orient="top", labelAngle=0, domain=False, ticks=False))
-        cells_bg = alt.Chart(pd.DataFrame([{"Staff": s_, "Block": lb} for s_ in g["Staff"] for lb in labels])
-                             ).mark_rect(color="#888888", opacity=0.1, cornerRadius=4).encode(x=x, y=y)
-        layers = [cells_bg]
-        if now:
-            layers.append(alt.Chart(pd.DataFrame([{"Block": now}])).mark_rect(color="#54a24b", opacity=0.12)
-                          .encode(x=x))
-        layers.append(alt.Chart(dots).mark_circle(size=260, opacity=1).encode(
-            x=x, y=y,
-            color=alt.Color("Band:N", title=None,
-                            scale=alt.Scale(domain=bands, range=list(cfg.BAND_COLOURS.values())), legend=None),
-            tooltip=["Staff", "Block", alt.Tooltip("Hours:Q", format=",.0f"), "Of limit", "What"],
-        ))
-        pace_rows = shown.drop_duplicates("Staff").assign(
-            Col=f"Now ({as_at:%d/%m})",
-            Detail=[("no target" if e is None or pd.isna(e) else
-                     f"to date {d:,.0f} h of {e:,.0f} h expected; {lft:,.0f} h left"
-                     + ("" if pos is None or pd.isna(pos) else f", {pos:,.0f} h possible"))
-                    for d, e, lft, pos in zip(shown.drop_duplicates("Staff")["To date"],
-                                              shown.drop_duplicates("Staff")["Expected to date"],
-                                              shown.drop_duplicates("Staff")["Left"],
-                                              shown.drop_duplicates("Staff")["Possible left"])],
-        )[["Staff", "Col", "Now", "Detail"]]
-        now_chart = alt.Chart(pace_rows).mark_circle(size=260, opacity=1).encode(
-            x=alt.X("Col:N", title=None, axis=alt.Axis(orient="top", labelAngle=0, domain=False, ticks=False)),
-            y=alt.Y("Staff:N", sort=list(g["Staff"]), axis=None),
-            color=alt.Color("Now:N", title=None, legend=None,
-                            scale=alt.Scale(domain=rules.PACES, range=[rules.PACE_COLOURS[p_] for p_ in rules.PACES])),
-            tooltip=["Staff", "Now", alt.Tooltip("Detail:N", title="Why")],
-        ).properties(width=110, height=alt.Step(30))
-        patterns = (alt.hconcat(alt.layer(*layers).properties(width=alt.Step(52), height=alt.Step(30)), now_chart,
-                                spacing=4)
-                    .resolve_scale(color="independent").configure_view(stroke=None))
-        # a long staff list scrolls inside a box (the legend above stays in view)
-        n_rows = len(g)
-        with st.container(height=560 if n_rows > 15 else "content", border=n_rows > 15):
-            st.altair_chart(patterns, use_container_width=False)
-
-        _section(
-            "Year grid", "Click a block to edit it, or a name to edit their whole year.",
-            help="Each block: its total hours (teaching + duties), then subjects — tagged with the program when "
-            "it isn't the person's own — and duties such as *Acting SC*. Colours as in Work patterns; the limit "
-            f"for a full-time Teacher's 4-week block is {cfg.ROLES[cfg.DEFAULT_ROLE] * 4:g} h. "
-            + (f"▶ marks the block the As at date falls in ({now}). " if now else "")
-            + "Other allocated hours (Year plan) have no block, so they count only in Total.",
-        )
-
-        def _txt(fmt: str):
-            # numbers as text, so blanks show blank rather than "None"
-            return lambda v: "" if v is None or pd.isna(v) else format(v, fmt)
-
-        view = g[["Staff", "Role", "Program"]].copy()
-        for lb in labels:
-            view[lb] = [f"{h:,.0f}h · {w}" if h is not None and not pd.isna(h) else ""
-                        for h, w in zip(g[f"{lb} h"], g[lb])]
-        view["Target"], view["Total"], view["Variance"] = (
-            g["Target"].map(_txt(",.0f")), g["Total"].map(_txt(",.0f")), g["Variance"].map(_txt("+,.0f")))
-        view["Status"] = g["Status"]
-        view["Now"] = g["Now"]
-
-        def _tint(v: float | None) -> str:
-            band = rules.block_band(v)
-            r, g_, b = (int(cfg.BAND_COLOURS[band][i:i + 2], 16) for i in (1, 3, 5))
-            alpha = {cfg.BAND_OVER: 0.35, cfg.BAND_CASUAL: 0.18}.get(band, 0.3)
-            bold = "; font-weight: 600" if band == cfg.BAND_OVER else ""
-            return f"background-color: rgba({r}, {g_}, {b}, {alpha}){bold}"
-
-        def _grid_css(df: pd.DataFrame) -> pd.DataFrame:
-            css = pd.DataFrame("", index=df.index, columns=df.columns)
-            for i, name in df["Staff"].items():
-                for lb in labels:
-                    if (name, lb) in load:
-                        css.loc[i, lb] = _tint(load[(name, lb)])
-            return css
-
-        styled = view.style.apply(_grid_css, axis=None)
-        starts = {(b["Session"], b["Block"]): b for b in blocks}
-
-        def _block_help(session: str, block: str) -> str:
-            b = starts.get((f"{yy} {session}", block))
-            when = (f"starts {b['start']:%d/%m/%Y}, {b['weeks']:g} weeks" if b and b["start"] is not None
-                    else "no dates in the Calendar")
-            return f"{yy} {session} block {block}: {when}. Total hours, then subjects and duties."
-
-        grid_config = {
-            "Staff": st.column_config.TextColumn("Name", pinned=True),
-            "Role": st.column_config.TextColumn("Role", pinned=True),
-            "Program": st.column_config.TextColumn("Program", pinned=True, help="Home program (Staff)."),
-            "Target": st.column_config.TextColumn("Target (h)"),
-            "Total": st.column_config.TextColumn("Total (h)", help="Projected year, incl. other allocated hours."),
-            "Variance": st.column_config.TextColumn("± Target (h)"),
-            "Now": st.column_config.TextColumn(f"Now ({as_at:%d/%m})", help="Where they stand at the As at date "
-                                               "— see Work patterns."),
-        }
-        for s_, b_, lb in cfg.GRID_BLOCKS:
-            grid_config[lb] = st.column_config.TextColumn(f"▶ {lb} · now" if lb == now else lb,
-                                                          help=_block_help(s_, b_), width="medium")
-        picked = st.dataframe(styled, hide_index=True, use_container_width=True, column_config=grid_config,
-                              height=min(38 + 35 * len(view), 640), on_select="rerun", selection_mode="single-cell",
-                              key=f"wl_grid_{st.session_state.get('wl_grid_k', 0)}")
-        st.download_button(
-            "Export the grid (Excel)", icon=":material/download:",
-            data=wexport.grid_xlsx(g, labels, load, now, sheet=f"Workload 20{yy}"),
-            file_name=f"workload_grid_20{yy}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
-
-        # click-to-edit: a grid cell opens that person's lines for the block
-        # (or, for their name, the year) in the same editors as the tabs. The
-        # pick is kept in session state, as the grid's own selection is lost
-        # whenever an edit redraws it.
-        cells = picked.selection.cells if picked else []
-        if cells:
-            row, col = cells[0]
-            st.session_state["wl_cell"] = (view.iloc[row]["Staff"], col)
-        cell = st.session_state.get("wl_cell")
-        by_label = {lb: (s, b) for s, b, lb in cfg.GRID_BLOCKS}
-        if cell and cell[0] in set(g["Staff"]) and (cell[1] in by_label or cell[1] == "Staff"):
-            who, what = cell
-            home = staff_df.loc[staff_df["Staff"] == who, "Home discipline"].iloc[0]
-            with st.container(border=True):
-                t1, t2 = st.columns([5, 1])
-                if what == "Staff":
-                    sessions, blk = year_sessions, None
-                    t1.markdown(f"**✏️ {who} — 20{yy}**")
-                else:
-                    s, blk = by_label[what]
-                    sessions = [f"{yy} {s}"]
-                    t1.markdown(f"**✏️ {who} — {what}** ({yy} {s} block {blk})")
-                if t2.button("✕ Close", use_container_width=True):
-                    st.session_state.pop("wl_cell", None)
-                    st.session_state["wl_grid_k"] = st.session_state.get("wl_grid_k", 0) + 1
-                    st.rerun()
-
-                def _mine(df: pd.DataFrame) -> pd.DataFrame:
-                    hit = (df["Staff"] == who) & df["Session"].isin(sessions)
-                    if blk:
-                        hit &= df["Block"].map(lambda b: rules.in_block(b, blk))
-                    mine = df[hit]
-                    return mine.assign(_s=mine["Session"].map(rules.session_sort_key)).sort_values(
-                        ["_s", "Block"]).drop(columns="_s")
-
-                new_defaults = {"Staff": who, "Session": sessions[0] if blk else new_row_session,
-                                "Block": blk or cfg.ALL_BLOCKS}
-                st.caption("Teaching" + (" — lines for block *All* run every block of the session, so a "
-                                         "change there applies to all of them." if blk else ""))
-                edit_table(ALLOCATIONS, _mine(alloc_df), ALLOC_COLUMNS, ALLOC_ORDER,
-                           {**new_defaults, "Discipline": home}, key=f"ed_cell_alloc_{who}_{what}")
-                st.caption("Timetabled classes")
-                edit_table(CLASSES, _mine(class_df), CLASS_COLUMNS, CLASSES.columns,
-                           {**new_defaults, "Block": blk or "1", "Day": "Mon", "Time": cfg.AVAILABILITY_PERIODS[0],
-                            "Discipline": home}, key=f"ed_cell_cls_{who}_{what}")
-                st.caption("Higher duties & other duties")
-                edit_table(ADJUSTMENTS, _mine(adj_df), ADJ_COLUMNS, ADJ_ORDER,
-                           {**new_defaults, "Acting role": cfg.NOT_ACTING}, key=f"ed_cell_adj_{who}_{what}")
-                st.caption("Changes show in the grid straight away; press Save changes at the top to keep them.")
-
-        _section("Detail", "The numbers behind the grid, per person and per program.")
-        with st.expander("Chart and full table", icon=":material/table_chart:"):
-            # the year per person: teaching by discipline, then HDA / other duties
-            long = [
-                {"Staff": r["Staff"], "Part": d, "Hours": h}
-                for _, r in shown.iterrows() for d, h in r["by_discipline"].items()
-            ] + [
-                {"Staff": r["Staff"], "Part": rules.DUTIES, "Hours": r["Duties"]}
-                for _, r in shown.iterrows() if r["Duties"]
-            ] + [
-                {"Staff": r["Staff"], "Part": _OTHER, "Hours": r["Other"]}
-                for _, r in shown.iterrows() if r["Other"]
-            ]
-            if long:
-                parts = sorted({x["Part"] for x in long} - {rules.DUTIES, _OTHER})
-                colours = [_PALETTE[i % len(_PALETTE)] for i in range(len(parts))]
-                y = alt.Y("Staff:N", sort=list(shown.sort_values("Total", ascending=False)["Staff"]),
-                          title=None)
-                bars = alt.Chart(pd.DataFrame(long)).mark_bar().encode(
-                    y=y,
-                    x=alt.X("sum(Hours):Q", title=f"Hours in 20{yy} (projected)"),
-                    color=alt.Color("Part:N", title=None,
-                                    scale=alt.Scale(domain=parts + [rules.DUTIES, _OTHER],
-                                                    range=colours + [_DUTIES_COLOUR, _OTHER_COLOUR]),
-                                    legend=alt.Legend(orient="bottom")),
-                    order=alt.Order("Part:N"),
-                    tooltip=["Staff", alt.Tooltip("Part:N", title="Program / duties"),
-                             alt.Tooltip("sum(Hours):Q", title="Hours", format=",.0f")],
-                )
-                targets = shown[shown["Target"].notna()][["Staff", "Target", "To date"]]
-                target_tick = alt.Chart(targets).mark_tick(color="black", thickness=2, size=18).encode(
-                    y=y, x="Target:Q", tooltip=[alt.Tooltip("Target:Q", format=",.0f")])
-                done_tick = alt.Chart(shown[["Staff", "To date"]]).mark_point(
-                    shape="triangle-down", filled=True, color="black", size=60, yOffset=-10,
-                ).encode(y=y, x="To date:Q", tooltip=[alt.Tooltip("To date:Q", format=",.0f")])
-                chart = alt.layer(bars, target_tick, done_tick).properties(height=alt.Step(30))
-                st.altair_chart(chart, use_container_width=True)
-                st.caption(
-                    "Bars: each person's projected year — teaching by program, then "
-                    f"{rules.DUTIES} in grey and {_OTHER.lower()} hours (Year plan) in light grey. "
-                    "Black tick: annual target. ▼: hours to date "
-                    f"(as at {as_at:%d/%m/%Y})."
-                )
-
-            order = {s: i for i, s in enumerate([rules.STATUS_OVER, rules.STATUS_UNDER, rules.STATUS_ON,
-                                                 rules.STATUS_CASUAL])}
-            table = shown.assign(_o=shown["Status"].map(order)).sort_values(["_o", "Staff"])
-            hours = lambda label, help_: st.column_config.NumberColumn(label, format="%.0f", help=help_)  # noqa: E731
-            st.dataframe(
-                table[["Status", "Staff", "Role", "FTE", "Target", "Teaching", "Duties", "Other", "Total",
-                       "Variance", "To date", "Left", "Avg hrs/wk", "Plan", "Summer hrs needed", "Likelihood",
-                       *cfg.SESSIONS, "Disciplines", "Adjustments", "Supervisor"]],
-                hide_index=True,
-                use_container_width=True,
-                column_config={
-                    "Target": hours("Target (h)", f"The Year plan's target if set, otherwise role DI hrs/wk "
-                                    f"× FTE × {cfg.ANNUAL_WEEKS:g} weeks."),
-                    "Other": hours("Other allocated (h)", "Hours allocated outside the teaching lines — e.g. "
-                                   "imported from the load tracking spreadsheet (Year plan)."),
-                    "Plan": st.column_config.TextColumn("Plan?", width="small",
-                                                        help="Articulated plan if underloaded (Year plan)."),
-                    "Summer hrs needed": hours("Summer hrs needed", "From the Year plan."),
-                    "Teaching": hours("Teaching (h)", "DI hrs/wk × the teaching weeks of each block, every "
-                                      "program and session added up."),
-                    "Duties": hours(f"{rules.DUTIES} (h)", "Higher duties (the DI hours an acting role "
-                                    "doesn't teach) plus other duties, for the weeks they cover."),
-                    "Total": hours("Total (h)", "Projected year: teaching + HDA / other duties + other "
-                                   "allocated."),
-                    "Variance": hours("± Target (h)", "Total − target. Positive = over."),
-                    "To date": hours("To date (h)", "Teaching + duties in the teaching weeks up to the "
-                                     "'As at' date."),
-                    "Left": hours("Left (h)", "Target − to date: hours still to reach the target by year end."),
-                    "Avg hrs/wk": st.column_config.NumberColumn(
-                        "Avg hrs/wk", format="%.1f",
-                        help=f"Total ÷ {cfg.ANNUAL_WEEKS:g} weeks — comparable with the role's "
-                        "DI hrs/wk (16 for a full-time Teacher).",
-                    ),
-                    **{s: hours(f"{s} (h)", f"Teaching + duties in {yy} {s}.") for s in cfg.SESSIONS},
-                    "Disciplines": st.column_config.TextColumn("Programs", width="medium"),
-                    "Adjustments": st.column_config.TextColumn("HDA / other duties", width="medium"),
-                },
+            f1, f2 = st.columns([1, 2])
+            find = f1.text_input("Find a person", placeholder="Type part of a name", key="wl_find",
+                                 help="Narrows the work patterns, grid and tables to matching names.")
+            status_filter = f2.multiselect(
+                "Show", rules.STATUSES, placeholder="Everyone — or pick a status",
+                help="Filter the work patterns, grid and tables by status.",
             )
-            st.caption(
-                f"{rules.STATUS_ON} — projected year within ±{cfg.ON_TRACK_TOLERANCE:.0%} of the target. "
-                f"{rules.STATUS_OVER} / {rules.STATUS_UNDER} — outside it. "
-                "One row per person, however many programs they teach in."
+            shown = summary[summary["Status"].isin(status_filter)] if status_filter else summary
+            if find.strip():
+                shown = shown[shown["Staff"].str.contains(find.strip(), case=False, regex=False)]
+            if shown.empty:
+                st.info("Nobody matches — clear the search or the status filter.")
+
+            # the year grid: one row per person, one column per block in calendar
+            # order — the block's total hours, then what they do — tinted by how
+            # full the block is; then the year against the target
+            now = rules.current_block(cal_df, yy, as_at)
+            totals = shown.drop_duplicates("Staff").set_index("Staff")[["Target", "Total", "Variance", "Status", "Now"]]
+            g = (grid[grid["Staff"].isin(shown["Staff"])].drop_duplicates("Staff").join(totals, on="Staff")
+                 .sort_values("Staff").reset_index(drop=True))
+
+            # work patterns: a dot per person per block, coloured by how full it is
+            _section(
+                "Work patterns", "How full each person's blocks are, and where they stand now.",
+                help="Each dot is a block someone works in, against their role's limit × FTE × the block's weeks: "
+                f"healthy ({cfg.BLOCK_HEALTHY_FROM:.0%}–100 %), light (under {cfg.BLOCK_HEALTHY_FROM:.0%}), over, "
+                "or casual (no limit). An empty block is normal — nobody teaches every block."
+                + (f" The shaded column is the current block ({now})." if now else "")
+                + f" **Now** is where each person stands at the As at date ({as_at:%d/%m/%Y}): hours so far against "
+                "the target spread evenly over the year's teaching weeks (±"
+                f"{cfg.PACE_TOLERANCE:.0%} = on pace), and whether the hours left still fit in the weeks to come.",
+            )
+            _legend(("Blocks", [(b_, c_) for b_, c_ in cfg.BAND_COLOURS.items()]),
+                    ("Now", [(_plain(p_), rules.PACE_COLOURS[p_]) for p_ in rules.PACES]))
+            bands = list(cfg.BAND_COLOURS)
+            dots = pd.DataFrame([
+                {"Staff": name, "Block": lb, "Band": rules.block_band(load[(name, lb)]),
+                 "Hours": float(g.at[i, f"{lb} h"]), "What": g.at[i, lb],
+                 "Of limit": "no limit" if load[(name, lb)] is None else f"{load[(name, lb)]:.0%}"}
+                for i, name in g["Staff"].items() for lb in labels if (name, lb) in load
+            ], columns=["Staff", "Block", "Band", "Hours", "What", "Of limit"])
+            y = alt.Y("Staff:N", sort=list(g["Staff"]), title=None, scale=alt.Scale(paddingInner=0.08),
+                      axis=alt.Axis(labelLimit=220, domain=False, ticks=False))
+            x = alt.X("Block:N", sort=labels, title=None, scale=alt.Scale(paddingInner=0.06),
+                      axis=alt.Axis(orient="top", labelAngle=0, domain=False, ticks=False))
+            cells_bg = alt.Chart(pd.DataFrame([{"Staff": s_, "Block": lb} for s_ in g["Staff"] for lb in labels])
+                                 ).mark_rect(color="#888888", opacity=0.1, cornerRadius=4).encode(x=x, y=y)
+            layers = [cells_bg]
+            if now:
+                layers.append(alt.Chart(pd.DataFrame([{"Block": now}])).mark_rect(color="#54a24b", opacity=0.12)
+                              .encode(x=x))
+            layers.append(alt.Chart(dots).mark_circle(size=260, opacity=1).encode(
+                x=x, y=y,
+                color=alt.Color("Band:N", title=None,
+                                scale=alt.Scale(domain=bands, range=list(cfg.BAND_COLOURS.values())), legend=None),
+                tooltip=["Staff", "Block", alt.Tooltip("Hours:Q", format=",.0f"), "Of limit", "What"],
+            ))
+            pace_rows = shown.drop_duplicates("Staff").assign(
+                Col=f"Now ({as_at:%d/%m})",
+                Detail=[("no target" if e is None or pd.isna(e) else
+                         f"to date {d:,.0f} h of {e:,.0f} h expected; {lft:,.0f} h left"
+                         + ("" if pos is None or pd.isna(pos) else f", {pos:,.0f} h possible"))
+                        for d, e, lft, pos in zip(shown.drop_duplicates("Staff")["To date"],
+                                                  shown.drop_duplicates("Staff")["Expected to date"],
+                                                  shown.drop_duplicates("Staff")["Left"],
+                                                  shown.drop_duplicates("Staff")["Possible left"])],
+            )[["Staff", "Col", "Now", "Detail"]]
+            now_chart = alt.Chart(pace_rows).mark_circle(size=260, opacity=1).encode(
+                x=alt.X("Col:N", title=None, axis=alt.Axis(orient="top", labelAngle=0, domain=False, ticks=False)),
+                y=alt.Y("Staff:N", sort=list(g["Staff"]), axis=None),
+                color=alt.Color("Now:N", title=None, legend=None,
+                                scale=alt.Scale(domain=rules.PACES, range=[rules.PACE_COLOURS[p_] for p_ in rules.PACES])),
+                tooltip=["Staff", "Now", alt.Tooltip("Detail:N", title="Why")],
+            ).properties(width=110, height=alt.Step(30))
+            patterns = (alt.hconcat(alt.layer(*layers).properties(width=alt.Step(52), height=alt.Step(30)), now_chart,
+                                    spacing=4)
+                        .resolve_scale(color="independent").configure_view(stroke=None))
+            # a long staff list scrolls inside a box (the legend above stays in view)
+            n_rows = len(g)
+            with st.container(height=560 if n_rows > 15 else "content", border=n_rows > 15):
+                st.altair_chart(patterns, use_container_width=False)
+
+            _section(
+                "Year grid", "Click a block to edit it, or a name to edit their whole year.",
+                help="Each block: its total hours (teaching + duties), then subjects — tagged with the program when "
+                "it isn't the person's own — and duties such as *Acting SC*. Colours as in Work patterns; the limit "
+                f"for a full-time Teacher's 4-week block is {cfg.ROLES[cfg.DEFAULT_ROLE] * 4:g} h. "
+                + (f"▶ marks the block the As at date falls in ({now}). " if now else "")
+                + "Other allocated hours (Year plan) have no block, so they count only in Total.",
             )
 
-        # discipline view
-        with st.expander("By program", icon=":material/category:"):
-            rows = []
-            y_alloc = teach_df[teach_df["Session"].isin(year_sessions) & teach_df["Staff"].isin(shown["Staff"])]
-            for d, g in y_alloc.groupby(y_alloc["Discipline"].replace("", "(none)")):
-                r = {"Program": d, "Staff": g["Staff"].nunique(),
-                     "Classes": sum(rules.num(c) for c in g["Classes"])}
-                for s in cfg.SESSIONS:
-                    r[f"{s} (h)"] = sum(
-                        rules.num(line["DI hrs/wk"]) * b["weeks"]
-                        for _, line in g[g["Session"] == f"{yy} {s}"].iterrows()
-                        for b in blocks if b["Session"] == f"{yy} {s}" and rules.in_block(line["Block"], b["Block"])
+            def _txt(fmt: str):
+                # numbers as text, so blanks show blank rather than "None"
+                return lambda v: "" if v is None or pd.isna(v) else format(v, fmt)
+
+            view = g[["Staff", "Role", "Program"]].copy()
+            for lb in labels:
+                view[lb] = [f"{h:,.0f}h · {w}" if h is not None and not pd.isna(h) else ""
+                            for h, w in zip(g[f"{lb} h"], g[lb])]
+            view["Target"], view["Total"], view["Variance"] = (
+                g["Target"].map(_txt(",.0f")), g["Total"].map(_txt(",.0f")), g["Variance"].map(_txt("+,.0f")))
+            view["Status"] = g["Status"]
+            view["Now"] = g["Now"]
+
+            def _tint(v: float | None) -> str:
+                band = rules.block_band(v)
+                r, g_, b = (int(cfg.BAND_COLOURS[band][i:i + 2], 16) for i in (1, 3, 5))
+                alpha = {cfg.BAND_OVER: 0.35, cfg.BAND_CASUAL: 0.18}.get(band, 0.3)
+                bold = "; font-weight: 600" if band == cfg.BAND_OVER else ""
+                return f"background-color: rgba({r}, {g_}, {b}, {alpha}){bold}"
+
+            def _grid_css(df: pd.DataFrame) -> pd.DataFrame:
+                css = pd.DataFrame("", index=df.index, columns=df.columns)
+                for i, name in df["Staff"].items():
+                    for lb in labels:
+                        if (name, lb) in load:
+                            css.loc[i, lb] = _tint(load[(name, lb)])
+                return css
+
+            styled = view.style.apply(_grid_css, axis=None)
+            starts = {(b["Session"], b["Block"]): b for b in blocks}
+
+            def _block_help(session: str, block: str) -> str:
+                b = starts.get((f"{yy} {session}", block))
+                when = (f"starts {b['start']:%d/%m/%Y}, {b['weeks']:g} weeks" if b and b["start"] is not None
+                        else "no dates in the Calendar")
+                return f"{yy} {session} block {block}: {when}. Total hours, then subjects and duties."
+
+            grid_config = {
+                "Staff": st.column_config.TextColumn("Name", pinned=True),
+                "Role": st.column_config.TextColumn("Role", pinned=True),
+                "Program": st.column_config.TextColumn("Program", pinned=True, help="Home program (Staff)."),
+                "Target": st.column_config.TextColumn("Target (h)"),
+                "Total": st.column_config.TextColumn("Total (h)", help="Projected year, incl. other allocated hours."),
+                "Variance": st.column_config.TextColumn("± Target (h)"),
+                "Now": st.column_config.TextColumn(f"Now ({as_at:%d/%m})", help="Where they stand at the As at date "
+                                                   "— see Work patterns."),
+            }
+            for s_, b_, lb in cfg.GRID_BLOCKS:
+                grid_config[lb] = st.column_config.TextColumn(f"▶ {lb} · now" if lb == now else lb,
+                                                              help=_block_help(s_, b_), width="medium")
+            picked = st.dataframe(styled, hide_index=True, use_container_width=True, column_config=grid_config,
+                                  height=min(38 + 35 * len(view), 640), on_select="rerun", selection_mode="single-cell",
+                                  key=f"wl_grid_{st.session_state.get('wl_grid_k', 0)}")
+            st.download_button(
+                "Export the grid (Excel)", icon=":material/download:",
+                data=wexport.grid_xlsx(g, labels, load, now, sheet=f"Workload 20{yy}"),
+                file_name=f"workload_grid_20{yy}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+
+            # click-to-edit: a grid cell opens that person's lines for the block
+            # (or, for their name, the year) in the same editors as the tabs. The
+            # pick is kept in session state, as the grid's own selection is lost
+            # whenever an edit redraws it.
+            cells = picked.selection.cells if picked else []
+            if cells:
+                row, col = cells[0]
+                st.session_state["wl_cell"] = (view.iloc[row]["Staff"], col)
+            cell = st.session_state.get("wl_cell")
+            by_label = {lb: (s, b) for s, b, lb in cfg.GRID_BLOCKS}
+            if cell and cell[0] in set(g["Staff"]) and (cell[1] in by_label or cell[1] == "Staff"):
+                who, what = cell
+                home = staff_df.loc[staff_df["Staff"] == who, "Home discipline"].iloc[0]
+                with st.container(border=True):
+                    t1, t2 = st.columns([5, 1])
+                    if what == "Staff":
+                        sessions, blk = year_sessions, None
+                        t1.markdown(f"**✏️ {who} — 20{yy}**")
+                    else:
+                        s, blk = by_label[what]
+                        sessions = [f"{yy} {s}"]
+                        t1.markdown(f"**✏️ {who} — {what}** ({yy} {s} block {blk})")
+                    if t2.button("✕ Close", use_container_width=True):
+                        st.session_state.pop("wl_cell", None)
+                        st.session_state["wl_grid_k"] = st.session_state.get("wl_grid_k", 0) + 1
+                        st.rerun()
+
+                    def _mine(df: pd.DataFrame) -> pd.DataFrame:
+                        hit = (df["Staff"] == who) & df["Session"].isin(sessions)
+                        if blk:
+                            hit &= df["Block"].map(lambda b: rules.in_block(b, blk))
+                        mine = df[hit]
+                        return mine.assign(_s=mine["Session"].map(rules.session_sort_key)).sort_values(
+                            ["_s", "Block"]).drop(columns="_s")
+
+                    new_defaults = {"Staff": who, "Session": sessions[0] if blk else new_row_session,
+                                    "Block": blk or cfg.ALL_BLOCKS}
+                    st.caption("Teaching" + (" — lines for block *All* run every block of the session, so a "
+                                             "change there applies to all of them." if blk else ""))
+                    edit_table(ALLOCATIONS, _mine(alloc_df), ALLOC_COLUMNS, ALLOC_ORDER,
+                               {**new_defaults, "Discipline": home}, key=f"ed_cell_alloc_{who}_{what}")
+                    st.caption("Timetabled classes")
+                    edit_table(CLASSES, _mine(class_df), CLASS_COLUMNS, CLASSES.columns,
+                               {**new_defaults, "Block": blk or "1", "Day": "Mon", "Time": cfg.AVAILABILITY_PERIODS[0],
+                                "Discipline": home}, key=f"ed_cell_cls_{who}_{what}")
+                    st.caption("Higher duties & other duties")
+                    edit_table(ADJUSTMENTS, _mine(adj_df), ADJ_COLUMNS, ADJ_ORDER,
+                               {**new_defaults, "Acting role": cfg.NOT_ACTING}, key=f"ed_cell_adj_{who}_{what}")
+                    st.caption("Changes show in the grid straight away; press Save changes at the top to keep them.")
+
+            _section("Detail", "The numbers behind the grid, per person and per program.")
+            with st.expander("Chart and full table", icon=":material/table_chart:"):
+                # the year per person: teaching by discipline, then HDA / other duties
+                long = [
+                    {"Staff": r["Staff"], "Part": d, "Hours": h}
+                    for _, r in shown.iterrows() for d, h in r["by_discipline"].items()
+                ] + [
+                    {"Staff": r["Staff"], "Part": rules.DUTIES, "Hours": r["Duties"]}
+                    for _, r in shown.iterrows() if r["Duties"]
+                ] + [
+                    {"Staff": r["Staff"], "Part": _OTHER, "Hours": r["Other"]}
+                    for _, r in shown.iterrows() if r["Other"]
+                ]
+                if long:
+                    parts = sorted({x["Part"] for x in long} - {rules.DUTIES, _OTHER})
+                    colours = [_PALETTE[i % len(_PALETTE)] for i in range(len(parts))]
+                    y = alt.Y("Staff:N", sort=list(shown.sort_values("Total", ascending=False)["Staff"]),
+                              title=None)
+                    bars = alt.Chart(pd.DataFrame(long)).mark_bar().encode(
+                        y=y,
+                        x=alt.X("sum(Hours):Q", title=f"Hours in 20{yy} (projected)"),
+                        color=alt.Color("Part:N", title=None,
+                                        scale=alt.Scale(domain=parts + [rules.DUTIES, _OTHER],
+                                                        range=colours + [_DUTIES_COLOUR, _OTHER_COLOUR]),
+                                        legend=alt.Legend(orient="bottom")),
+                        order=alt.Order("Part:N"),
+                        tooltip=["Staff", alt.Tooltip("Part:N", title="Program / duties"),
+                                 alt.Tooltip("sum(Hours):Q", title="Hours", format=",.0f")],
                     )
-                r["Year (h)"] = sum(r[f"{s} (h)"] for s in cfg.SESSIONS)
-                rows.append(r)
-            if rows:
-                st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-                st.caption("Teaching hours in each program, by session.")
-            else:
-                st.caption("No teaching this year.")
+                    targets = shown[shown["Target"].notna()][["Staff", "Target", "To date"]]
+                    target_tick = alt.Chart(targets).mark_tick(color="black", thickness=2, size=18).encode(
+                        y=y, x="Target:Q", tooltip=[alt.Tooltip("Target:Q", format=",.0f")])
+                    done_tick = alt.Chart(shown[["Staff", "To date"]]).mark_point(
+                        shape="triangle-down", filled=True, color="black", size=60, yOffset=-10,
+                    ).encode(y=y, x="To date:Q", tooltip=[alt.Tooltip("To date:Q", format=",.0f")])
+                    chart = alt.layer(bars, target_tick, done_tick).properties(height=alt.Step(30))
+                    st.altair_chart(chart, use_container_width=True)
+                    st.caption(
+                        "Bars: each person's projected year — teaching by program, then "
+                        f"{rules.DUTIES} in grey and {_OTHER.lower()} hours (Year plan) in light grey. "
+                        "Black tick: annual target. ▼: hours to date "
+                        f"(as at {as_at:%d/%m/%Y})."
+                    )
 
-        st.download_button(
-            "Export this view (CSV)", icon=":material/download:",
-            data=table.drop(columns=["by_discipline", "_o"]).to_csv(index=False).encode("utf-8-sig"),
-            file_name=f"workload_20{yy}.csv",
-            mime="text/csv",
-        )
+                order = {s: i for i, s in enumerate([rules.STATUS_OVER, rules.STATUS_UNDER, rules.STATUS_ON,
+                                                     rules.STATUS_CASUAL])}
+                table = shown.assign(_o=shown["Status"].map(order)).sort_values(["_o", "Staff"])
+                hours = lambda label, help_: st.column_config.NumberColumn(label, format="%.0f", help=help_)  # noqa: E731
+                st.dataframe(
+                    table[["Status", "Staff", "Role", "FTE", "Target", "Teaching", "Duties", "Other", "Total",
+                           "Variance", "To date", "Left", "Avg hrs/wk", "Plan", "Summer hrs needed", "Likelihood",
+                           *cfg.SESSIONS, "Disciplines", "Adjustments", "Supervisor"]],
+                    hide_index=True,
+                    use_container_width=True,
+                    column_config={
+                        "Target": hours("Target (h)", f"The Year plan's target if set, otherwise role DI hrs/wk "
+                                        f"× FTE × {cfg.ANNUAL_WEEKS:g} weeks."),
+                        "Other": hours("Other allocated (h)", "Hours allocated outside the teaching lines — e.g. "
+                                       "imported from the load tracking spreadsheet (Year plan)."),
+                        "Plan": st.column_config.TextColumn("Plan?", width="small",
+                                                            help="Articulated plan if underloaded (Year plan)."),
+                        "Summer hrs needed": hours("Summer hrs needed", "From the Year plan."),
+                        "Teaching": hours("Teaching (h)", "DI hrs/wk × the teaching weeks of each block, every "
+                                          "program and session added up."),
+                        "Duties": hours(f"{rules.DUTIES} (h)", "Higher duties (the DI hours an acting role "
+                                        "doesn't teach) plus other duties, for the weeks they cover."),
+                        "Total": hours("Total (h)", "Projected year: teaching + HDA / other duties + other "
+                                       "allocated."),
+                        "Variance": hours("± Target (h)", "Total − target. Positive = over."),
+                        "To date": hours("To date (h)", "Teaching + duties in the teaching weeks up to the "
+                                         "'As at' date."),
+                        "Left": hours("Left (h)", "Target − to date: hours still to reach the target by year end."),
+                        "Avg hrs/wk": st.column_config.NumberColumn(
+                            "Avg hrs/wk", format="%.1f",
+                            help=f"Total ÷ {cfg.ANNUAL_WEEKS:g} weeks — comparable with the role's "
+                            "DI hrs/wk (16 for a full-time Teacher).",
+                        ),
+                        **{s: hours(f"{s} (h)", f"Teaching + duties in {yy} {s}.") for s in cfg.SESSIONS},
+                        "Disciplines": st.column_config.TextColumn("Programs", width="medium"),
+                        "Adjustments": st.column_config.TextColumn("HDA / other duties", width="medium"),
+                    },
+                )
+                st.caption(
+                    f"{rules.STATUS_ON} — projected year within ±{cfg.ON_TRACK_TOLERANCE:.0%} of the target. "
+                    f"{rules.STATUS_OVER} / {rules.STATUS_UNDER} — outside it. "
+                    "One row per person, however many programs they teach in."
+                )
+
+            # discipline view
+            with st.expander("By program", icon=":material/category:"):
+                rows = []
+                y_alloc = teach_df[teach_df["Session"].isin(year_sessions) & teach_df["Staff"].isin(shown["Staff"])]
+                for d, g in y_alloc.groupby(y_alloc["Discipline"].replace("", "(none)")):
+                    r = {"Program": d, "Staff": g["Staff"].nunique(),
+                         "Classes": sum(rules.num(c) for c in g["Classes"])}
+                    for s in cfg.SESSIONS:
+                        r[f"{s} (h)"] = sum(
+                            rules.num(line["DI hrs/wk"]) * b["weeks"]
+                            for _, line in g[g["Session"] == f"{yy} {s}"].iterrows()
+                            for b in blocks if b["Session"] == f"{yy} {s}" and rules.in_block(line["Block"], b["Block"])
+                        )
+                    r["Year (h)"] = sum(r[f"{s} (h)"] for s in cfg.SESSIONS)
+                    rows.append(r)
+                if rows:
+                    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+                    st.caption("Teaching hours in each program, by session.")
+                else:
+                    st.caption("No teaching this year.")
+
+            st.download_button(
+                "Export this view (CSV)", icon=":material/download:",
+                data=table.drop(columns=["by_discipline", "_o"]).to_csv(index=False).encode("utf-8-sig"),
+                file_name=f"workload_20{yy}.csv",
+                mime="text/csv",
+            )
+    else:
+        yb_d = {b["Label"]: b for b in wtt.year_blocks(yy)}
+        d_default = _default_block()
+        if d_view == "Block":
+            d_lb = st.segmented_control(
+                "Block", list(yb_d), default=d_default, key=f"dash_block_{yy}",
+                help=" · ".join(f"{lb} = {b['Name']}" for lb, b in yb_d.items()),
+            ) or d_default
+            d_labels = [d_lb]
+            d_title = f"{yb_d[d_lb]['Name']} · {yb_d[d_lb]['Session']}"
+            d_word = "this block"
+        else:
+            ses_default = next(s for s, b, lb in cfg.GRID_BLOCKS if lb == d_default)
+            d_ses = st.segmented_control(
+                "Session", cfg.SESSIONS, default=ses_default, key=f"dash_ses_{yy}",
+                format_func=lambda s: {"AUT": "Autumn", "SPR": "Spring", "SUM": "Summer"}.get(s, s),
+                help="A session's blocks added up. Summer is block 2 (January) and block 1 (November).",
+            ) or ses_default
+            d_labels = [lb for s, b, lb in cfg.GRID_BLOCKS if s == d_ses]
+            d_title = f"{ {'AUT': 'Autumn', 'SPR': 'Spring', 'SUM': 'Summer'}.get(d_ses, d_ses)} session · {yy} {d_ses}"
+            d_word = "this session"
+        d_keys = {(f"{yy} {s}", b): lb for s, b, lb in cfg.GRID_BLOCKS if lb in d_labels}
+
+        pl = rules.period_loads(staff_df, teach_df, adj_df, cal_df, yy, d_labels)
+        pl = pl[pl["Staff"].isin(in_view)].reset_index(drop=True)
+        d_cls = class_df[[(s, b) in d_keys for s, b in zip(class_df["Session"], class_df["Block"])]]
+        d_open = d_cls[~wtt.assigned(d_cls)]
+        busy = pl[pl["Hours"] > 0]
+        idle = sorted(pl.loc[pl["Hours"] <= 0, "Staff"])
+        n_over = int((pl["Band"] == cfg.BAND_OVER).sum())
+        ys = rules.summarise_year(staff_df[staff_df["Staff"].isin(in_view)], teach_df, adj_df, cal_df, yy, as_at,
+                                  plans_df)
+        year_status = dict(zip(ys["Staff"], ys["Status"])) if not ys.empty else {}
+
+        _section(d_title, f"Everyone in view: who's teaching {d_word}, how full they are, and what still needs "
+                 "a teacher.",
+                 help="Hours are teaching (Timetable classes and Other teaching) plus duties in "
+                 f"{d_word}. Each person's allowance is their role's limit × FTE × the teaching weeks; "
+                 "casual teachers have none. Switch to **Year** for targets and the year grid.")
+        if staff_df.empty:
+            st.info("Start on the Staff tab — add the people you supervise, then their classes on the Timetable.")
+        else:
+            t = st.columns(5)
+            t[0].metric("Classes", len(d_cls), border=True, help=f"Classes on the Timetable {d_word}.")
+            t[1].metric("Need a teacher", len(d_open), border=True,
+                        help="Classes with no teacher yet — listed below.")
+            t[2].metric("Over their limit", n_over, border=True,
+                        help=f"People whose hours {d_word} are above their allowance.")
+            t[3].metric("Sessionals booked", int(busy["Staff"].isin(casuals).sum()), border=True,
+                        help=f"Casual teachers with any hours {d_word}.")
+            t[4].metric(f"Hours {d_word}", f"{pl['Hours'].sum():,.0f}", border=True,
+                        help="Teaching + duties across everyone in view.")
+
+            _section("Load", f"Each person's hours {d_word} against their allowance.",
+                     help="Bar = hours, coloured by how full: Over (above the allowance), Healthy "
+                     f"({cfg.BLOCK_HEALTHY_FROM:.0%}–100 %), Light (under {cfg.BLOCK_HEALTHY_FROM:.0%}), Casual "
+                     "(no limit). The grey tick is the allowance. Hover a bar for the subjects and duties.")
+            if busy.empty:
+                st.caption(f"Nobody in view has any hours {d_word} yet.")
+            else:
+                ch = busy.assign(
+                    _o=busy["Load"].fillna(-1),
+                    Allow=busy["Allowance"],
+                    Label=[f"{h:,.0f} h" if pd.isna(a) else f"{h:,.0f} of {a:,.0f} h"
+                           for h, a in zip(busy["Hours"], busy["Allowance"])],
+                    Pct=[None if pd.isna(x) else f"{x:.0%}" for x in busy["Load"]],
+                ).sort_values(["_o", "Hours"], ascending=False)
+                order = list(ch["Staff"])
+                y = alt.Y("Staff:N", sort=order, title=None, axis=alt.Axis(labelLimit=180))
+                base = alt.Chart(ch)
+                bars = base.mark_bar(cornerRadiusTopRight=4, cornerRadiusBottomRight=4, height=16).encode(
+                    x=alt.X("Hours:Q", title="Hours"), y=y,
+                    color=alt.Color("Band:N", legend=None, scale=alt.Scale(
+                        domain=list(cfg.BAND_COLOURS), range=list(cfg.BAND_COLOURS.values()))),
+                    tooltip=["Staff", "Role", alt.Tooltip("Label:N", title="Hours"),
+                             alt.Tooltip("Pct:N", title="Of allowance"), "Band", "What"],
+                )
+                ticks = base.transform_filter("isValid(datum.Allow)").mark_tick(
+                    color="#8a8a8a", thickness=2, size=22).encode(x="Allow:Q", y=y)
+                labels_ = base.mark_text(align="left", dx=6, color="#8a8a8a", fontSize=11).encode(
+                    x=alt.X("max_x:Q"), y=y, text="Label:N",
+                ).transform_calculate(max_x="max(datum.Hours, isValid(datum.Allow) ? datum.Allow : 0)")
+                _legend(("", [(b, c) for b, c in cfg.BAND_COLOURS.items()] + [("Allowance", "#8a8a8a")]))
+                st.altair_chart((bars + ticks + labels_).properties(height=28 * len(ch) + 30),
+                                use_container_width=True)
+                with st.expander("As a table, with each person's year", icon=":material/table_chart:"):
+                    st.dataframe(
+                        ch.assign(Year=ch["Staff"].map(year_status).fillna(""))[
+                            ["Staff", "Role", "Hours", "Allowance", "Pct", "Band", "Year", "What"]],
+                        hide_index=True, use_container_width=True,
+                        column_config={
+                            "Hours": st.column_config.NumberColumn(format="%.0f"),
+                            "Allowance": st.column_config.NumberColumn(format="%.0f"),
+                            "Pct": st.column_config.TextColumn("Of allowance"),
+                            "Year": st.column_config.TextColumn("Year", help="Projected year against target."),
+                            "What": st.column_config.TextColumn("Teaching and duties", width="large"),
+                        },
+                    )
+            if idle:
+                st.caption(f"Nothing {d_word} yet: " + ", ".join(idle))
+
+            _section("Classes needing a teacher", "Click one to open its slot on the Timetable tab.")
+            if d_open.empty:
+                st.caption("None — every class on the Timetable has a teacher." if not d_cls.empty
+                           else f"No classes on the Timetable {d_word} yet.")
+            else:
+                dd = {d: i for i, d in enumerate(cfg.AVAILABILITY_DAYS)}
+                pp = {p: i for i, p in enumerate(cfg.AVAILABILITY_PERIODS)}
+                ov = d_open.assign(
+                    Blk=[d_keys[(s, b)] for s, b in zip(d_open["Session"], d_open["Block"])],
+                    _l=[rules.grid_labels().index(d_keys[(s, b)]) for s, b in zip(d_open["Session"], d_open["Block"])],
+                    _d=d_open["Day"].map(dd), _t=d_open["Time"].map(pp),
+                ).sort_values(["_l", "_d", "_t"]).reset_index(drop=True)
+                ev_o = st.dataframe(
+                    ov[["Blk", "Day", "Time", "Campus", "Subject", "Discipline"]], hide_index=True,
+                    use_container_width=True, on_select="rerun", selection_mode="single-row",
+                    key=f"dash_open_{st.session_state.get('dash_open_k', 0)}",
+                    column_config={"Blk": st.column_config.TextColumn("Block", width="small"),
+                                   "Discipline": st.column_config.TextColumn("Program")},
+                )
+                if ev_o and ev_o.selection.rows:
+                    r_ = ov.iloc[ev_o.selection.rows[0]]
+                    st.session_state[f"tt_block_{yy}"] = r_["Blk"]
+                    st.session_state["tt_slot"] = (r_["Day"], r_["Time"])
+                    st.session_state["tt_grid_k"] = st.session_state.get("tt_grid_k", 0) + 1
+                    # a fresh table next time, so the pick isn't applied again on every rerun
+                    st.session_state["dash_open_k"] = st.session_state.get("dash_open_k", 0) + 1
+                    st.success(f"Opened {r_['Blk']} {cfg.AVAILABILITY_DAYS.get(r_['Day'], r_['Day'])} "
+                               f"{r_['Time']} on the **Timetable** tab — go there to assign a teacher.",
+                               icon=":material/calendar_view_week:")
 
     gaps = rules.calendar_gaps(teach_df, adj_df, cal_df, yy)
     if gaps:
@@ -1381,34 +1548,10 @@ with tab_avail:
 
 
 # ---------------------------------------------------------------- timetable
-def _block_limits(label: str) -> tuple[dict[str, float], dict[str, float | None]]:
-    """({name: hours in the block}, {name: the role's allowance for it}) for
-    every active person, from the year grid (teaching + duties)."""
-    g_all, _ = rules.year_grid(staff_df, teach_df, adj_df, cal_df, yy)
-    hrs = {n: (0.0 if h is None or pd.isna(h) else float(h)) for n, h in zip(g_all["Staff"], g_all[f"{label} h"])}
-    s_, b_ = next((s, b) for s, b, lb in cfg.GRID_BLOCKS if lb == label)
-    weeks = next((c["weeks"] for c in rules.calendar_blocks(cal_df, yy)
-                  if c["Session"] == f"{yy} {s_}" and c["Block"] == b_), 0.0)
-    lim = {}
-    for r in staff_df.to_dict("records"):
-        per_wk = rules.role_limit(r["Role"], rules.fte(r["FTE"]))
-        lim[r["Staff"]] = None if per_wk is None else per_wk * weeks
-    return hrs, lim
-
-
-def _fmt_load(h: float, lim: float | None) -> str:
-    return f"{h:,.0f} h (no limit)" if lim is None else f"{h:,.0f} of {lim:,.0f} h"
-
-
 with tab_tt:
     yb = wtt.year_blocks(yy)
     by_lb = {b["Label"]: b for b in yb}
-    # start on the block running at the As at date, else the next one to
-    # start, else Autumn block 1
-    starts = {(c["Session"], c["Block"]): c["start"] for c in rules.calendar_blocks(cal_df, yy) if c["start"] is not None}
-    upcoming = [b["Label"] for b in sorted(yb, key=lambda b: starts.get((b["Session"], b["Block"]), pd.Timestamp.max))
-                if starts.get((b["Session"], b["Block"]), pd.Timestamp.min) >= pd.Timestamp(as_at).normalize()]
-    now_lb = rules.current_block(cal_df, yy, as_at) or (upcoming[0] if upcoming else "AB1")
+    now_lb = _default_block()
     c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
     tt_lb = c1.segmented_control(
         "Block", list(by_lb), default=now_lb, key=f"tt_block_{yy}",

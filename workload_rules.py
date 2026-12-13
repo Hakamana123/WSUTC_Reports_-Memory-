@@ -444,6 +444,32 @@ def person_blocks(staff: dict, allocations: pd.DataFrame, adjustments: pd.DataFr
     return out
 
 
+def period_loads(staff: pd.DataFrame, allocations: pd.DataFrame, adjustments: pd.DataFrame,
+                 calendar: pd.DataFrame, yy: str, labels: list[str]) -> pd.DataFrame:
+    """One row per active staff member for a stretch of the year — one block,
+    or a session's blocks (grid `labels`): Staff, Role, Hours (teaching +
+    duties, as in person_blocks), Allowance (the role's limit × FTE × those
+    blocks' weeks; None for casuals), Load (Hours ÷ Allowance, None without
+    an allowance), Band (block_band; "" when they have nothing in it) and
+    What (subjects and duties, per block when there are several)."""
+    weeks = {(c["Session"], c["Block"]): c["weeks"] for c in calendar_blocks(calendar, yy)}
+    by_label = {lb: (s, b) for s, b, lb in cfg.GRID_BLOCKS}
+    w = sum(weeks.get((f"{yy} {by_label[lb][0]}", by_label[lb][1]), 0.0) for lb in labels)
+    rows = []
+    for st_ in staff[staff["Active"].str.upper() != "FALSE"].to_dict("records"):
+        blocks = person_blocks(st_, allocations, adjustments, calendar, yy)
+        mine = {lb: blocks[lb] for lb in labels if lb in blocks}
+        hours = sum(c["hours"] for c in mine.values())
+        limit = role_limit(st_.get("Role", ""), fte(st_.get("FTE")))
+        allowance = None if limit is None or w <= 0 else limit * w
+        load = hours / allowance if allowance else None
+        what = (next(iter(mine.values()))["what"] if len(labels) == 1 and mine
+                else " | ".join(f"{lb}: {c['what']}" for lb, c in mine.items()))
+        rows.append({"Staff": st_["Staff"], "Role": st_.get("Role", ""), "Hours": hours, "Allowance": allowance,
+                     "Load": load, "Band": block_band(load) if mine else "", "What": what})
+    return pd.DataFrame(rows, columns=["Staff", "Role", "Hours", "Allowance", "Load", "Band", "What"])
+
+
 def block_band(load: float | None) -> str:
     """Over / Healthy / Light for a block's load; Casual for no load (no limit,
     or no weeks in the Calendar)."""

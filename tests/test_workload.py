@@ -513,3 +513,20 @@ def test_copy_year_maps_each_session_to_the_same_one_next_year():
                {"Staff": "Ana", "Session": "25 SPR"})
     rows = wstore.copy_year(al, "26", "27")
     assert sorted(r["Session"] for r in rows) == ["27 AUT", "27 SPR"]
+
+
+def test_period_loads_for_a_block_and_a_session():
+    st_ = staff({"Staff": "Ana"}, {"Staff": "Cas", "Role": "Teacher (Casual)"}, {"Staff": "Idle"})
+    al = alloc({"Staff": "Ana", "Subject": "MATH1001", "DI hrs/wk": "16", "Block": "1"},   # 48 h = AB1's limit
+               {"Staff": "Ana", "Subject": "MATH1002", "DI hrs/wk": "8", "Block": "2"},
+               {"Staff": "Cas", "Subject": "MATH1003", "DI hrs/wk": "4", "Block": "1"})
+    one = rules.period_loads(st_, al, adj().iloc[0:0], cal(), "26", ["AB1"]).set_index("Staff")
+    assert one.at["Ana", "Hours"] == 48 and one.at["Ana", "Allowance"] == 48 and one.at["Ana", "Load"] == 1
+    assert one.at["Ana", "Band"] == cfg.BAND_HEALTHY and one.at["Ana", "What"] == "MATH1001"
+    assert one.at["Cas", "Hours"] == 12 and pd.isna(one.at["Cas", "Allowance"])
+    assert one.at["Cas", "Band"] == cfg.BAND_CASUAL
+    assert one.at["Idle", "Hours"] == 0 and one.at["Idle", "Band"] == ""
+    aut = rules.period_loads(st_, al, adj().iloc[0:0], cal(), "26", ["AB1", "AB2", "AB3", "AB4"]).set_index("Staff")
+    assert aut.at["Ana", "Hours"] == 72 and aut.at["Ana", "Allowance"] == 16 * 12
+    assert aut.at["Ana", "What"] == "AB1: MATH1001 | AB2: MATH1002"
+    assert aut.at["Ana", "Band"] == cfg.BAND_LIGHT                                       # 72 / 192

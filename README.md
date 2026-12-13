@@ -134,7 +134,17 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   sheet, headers found by name; people matched by Employee No then name;
   new people added as Teacher (Ongoing); a newer version refreshes the
   plan fields. Warns about look-alike names and people on only one sheet.
-- **Dashboard** — in sections. **Summary**: tiles for staff, on track /
+- **Dashboard** — opens on **Block**, with **Session** and **Year** a click
+  away. **Block** (the current block, or the next one in a break; pick any
+  other) and **Session** (its blocks added up): tiles for classes on the
+  Timetable, classes needing a teacher, people over their limit,
+  sessionals booked and total hours; each person's hours as a bar against
+  their allowance (role limit × FTE × the teaching weeks; casuals have
+  none), coloured Over / Healthy / Light / Casual, with a table that adds
+  their year status; who has nothing yet; and the classes needing a
+  teacher — click one to open its slot on the Timetable. **Year** is the
+  year view below.
+- **Dashboard → Year** — in sections. **Summary**: tiles for staff, on track /
   over / under, hours this year and blocks over limit (each with a small
   chart across the blocks), HDA / other duties and summer hours.
   **Work patterns**: a dot per person per block (SU2, AB1–4, SB1–4, SU1),
