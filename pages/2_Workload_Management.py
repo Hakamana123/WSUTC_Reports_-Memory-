@@ -871,7 +871,9 @@ with tab_dash:
 
         pl = rules.period_loads(staff_df, teach_df, adj_df, cal_df, yy, d_labels)
         pl = pl[pl["Staff"].isin(in_view)].reset_index(drop=True)
-        d_cls = class_df[[(s, b) in d_keys for s, b in zip(class_df["Session"], class_df["Block"])]]
+        # a boolean Series, not a list: an empty list would select no columns
+        d_cls = class_df[pd.Series([(s, b) in d_keys for s, b in zip(class_df["Session"], class_df["Block"])],
+                                   index=class_df.index, dtype=bool)]
         d_open = d_cls[~wtt.assigned(d_cls)]
         busy = pl[pl["Hours"] > 0]
         idle = sorted(pl.loc[pl["Hours"] <= 0, "Staff"])
