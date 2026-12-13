@@ -1007,6 +1007,12 @@ with tab_dash:
                     r_ = frame.iloc[rows[0]]
                     st.session_state[f"wl_period_{yy}"] = f"B:{r_['Blk']}"
                     st.session_state["tt_slot"] = (r_["Day"], r_["Time"])
+                    code_ = wsub.code_of(r_["Subject"])
+                    if code_ in prog_labels:        # the subject view, on this class
+                        st.session_state["wl_subject"], st.session_state["tt_view"] = code_, "By subject"
+                        st.session_state["tt_pick"] = r_["ID"]
+                    else:
+                        st.session_state["tt_view"] = "Week grid"
                     st.session_state["tt_grid_k"] = st.session_state.get("tt_grid_k", 0) + 1
                     # a fresh table next time, so the pick isn't applied again
                     st.session_state["dash_open_k"] = st.session_state.get("dash_open_k", 0) + 1
@@ -1619,10 +1625,16 @@ with tab_tt:
     by_lb = {b["Label"]: b for b in yb}
     tt_lb = focus_lb
     c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
-    if p_kind != "block":
-        c1.caption(f"The Timetable shows one block at a time — {tt_lb} here. Pick a block under **Showing** "
-                   "at the top to see another.")
+    tt_view = c1.segmented_control(
+        "Timetable view", ["By subject", "Week grid"], default="By subject", key="tt_view",
+        label_visibility="collapsed",
+        help="By subject: pick a subject, then add its classes and assign teachers. Week grid: every class by "
+        "day and time.",
+    ) or "By subject"
     tt_camp = c2.selectbox("Campus", ["All campuses"] + campuses, key="tt_campus")
+    if p_kind != "block":
+        st.caption(f"The Timetable shows one block at a time — {tt_lb} here. Pick a block under **Showing** "
+                   "at the top to see another.")
     tt_campus = None if tt_camp == "All campuses" else tt_camp
     tb = by_lb[tt_lb]
     tt_session, tt_block = tb["Session"], tb["Block"]
@@ -1635,181 +1647,365 @@ with tab_tt:
     shown_cls = prog_cls if tt_campus is None else prog_cls[prog_cls["Campus"] == tt_campus]
     n_open = int((~wtt.assigned(shown_cls)).sum())
 
-    _section(
-        f"{tb['Name']} · {tt_session}",
-        f"{len(shown_cls)} " + (", ".join(disc_filter) + " " if disc_filter else "") + f"class(es), {n_open} "
-        "needing a teacher, " + (f"at {tt_campus}." if tt_campus else "across all campuses."),
-        help="Each cell is a day and time slot: how many classes run in it, how many still need a teacher, and "
-        "how many people are free to teach in it — available then (Availability tab), at this campus, and not "
-        f"already teaching in that slot. A class is one slot a week ({cfg.CLASS_HOURS:g} DI hrs/wk for the "
-        "block) unless its row says otherwise; assigned classes count in everyone's workload. "
-        "**Click a slot to see its classes and who can teach them.**",
-    )
     for x in wtt.clashes(blk_classes):
         st.warning(f"Double-booked: {x}.", icon=":material/event_busy:")
-    if not people_names:
-        st.info("Nobody matches the filters at the top.")
-    else:
-        sg = wtt.slot_grid(blk_classes, tt_resp, people_names, tt_campus, shown=prog_cls)
-
-        def _slot_text(r) -> str:
-            if not r["Classes"]:
-                return f"{r['Free']} free" if r["Free"] else "—"
-            t = f"{r['Classes']} class" + ("es" if r["Classes"] > 1 else "")
-            if r["Unassigned"]:
-                t += f" · {r['Unassigned']} open"
-            return t + f" · {r['Free']} free"
-
-        days = list(cfg.AVAILABILITY_DAYS)
-        tt_view = pd.DataFrame(
-            [{"Time": p, **{cfg.AVAILABILITY_DAYS[d]: _slot_text(sg[(sg["Day"] == d) & (sg["Period"] == p)].iloc[0])
-                            for d in days}} for p in cfg.AVAILABILITY_PERIODS])
-
-        def _tt_css(df: pd.DataFrame) -> pd.DataFrame:
-            css = pd.DataFrame("", index=df.index, columns=df.columns)
-            for i, p in enumerate(cfg.AVAILABILITY_PERIODS):
-                for d in days:
-                    r = sg[(sg["Day"] == d) & (sg["Period"] == p)].iloc[0]
-                    if r["Unassigned"]:
-                        css.loc[i, cfg.AVAILABILITY_DAYS[d]] = "background-color: rgba(153, 0, 51, 0.16); font-weight: 600"
-                    elif r["Classes"]:
-                        css.loc[i, cfg.AVAILABILITY_DAYS[d]] = "background-color: rgba(84, 162, 75, 0.18)"
-            return css
-
-        ev = st.dataframe(
-            tt_view.style.apply(_tt_css, axis=None), hide_index=True, use_container_width=True,
-            column_config={"Time": st.column_config.TextColumn("Time", pinned=True, width=120)},
-            on_select="rerun", selection_mode="single-cell",
-            key=f"tt_grid_{st.session_state.get('tt_grid_k', 0)}",
-        )
-        _legend(("", [("Needs a teacher (open)", "rgba(153, 0, 51, 0.45)"),
-                      ("All classes staffed", "rgba(84, 162, 75, 0.6)")]))
-        cells = ev.selection.cells if ev else []
-        if cells and cells[0][1] != "Time":
-            row_, col_ = cells[0]
-            day_key = next(d for d, name in cfg.AVAILABILITY_DAYS.items() if name == col_)
-            st.session_state["tt_slot"] = (day_key, cfg.AVAILABILITY_PERIODS[row_])
-        slot_pick = st.session_state.get("tt_slot")
-
-        if not slot_pick:
-            st.caption("Click a slot to see its classes and who can teach them. *Free* = available then, at "
-                       "this campus, and not already teaching in that slot.")
+    if tt_view == "By subject" and not bar_subject:
+        _section(f"Subjects · {tb['Name']}",
+                 "Pick a subject (here, or under Subject at the top) to add its classes and assign teachers.")
+        if not prog_labels:
+            st.info("No subjects yet. Add them on the **Subjects** tab.", icon=":material/menu_book:")
         else:
-            day_, per_ = slot_pick
-            hrs, lim = _block_limits(tt_lb)
-            people = wtt.slot_people(blk_classes, tt_resp, people_names, day_, per_, tt_campus)
-            people["This block"] = [_fmt_load(hrs.get(n, 0.0), lim.get(n)) for n in people["Staff"]]
-            slot_cls = wtt.in_slot(shown_cls, day_, per_)
-            with st.container(border=True):
-                h1, h2 = st.columns([5, 1], vertical_alignment="center")
-                h1.markdown(f"#### {cfg.AVAILABILITY_DAYS[day_]} {per_} · {tb['Name']}"
-                            + (f" · {tt_campus}" if tt_campus else ""))
-                if h2.button("Close", icon=":material/close:", use_container_width=True, key="tt_close"):
-                    st.session_state.pop("tt_slot", None)
-                    st.session_state["tt_grid_k"] = st.session_state.get("tt_grid_k", 0) + 1
+            at_camp = blk_classes if tt_campus is None else blk_classes[blk_classes["Campus"] == tt_campus]
+            lst = []
+            for c_, lb_ in prog_labels.items():
+                sc_ = wtt.of_subject(at_camp, c_)
+                lst.append({"Code": c_, "Subject": lb_, "Classes": len(sc_),
+                            "Need a teacher": int((~wtt.assigned(sc_)).sum()),
+                            "Campuses": ", ".join(sorted({x for x in sc_["Campus"] if x}))})
+            lst = pd.DataFrame(lst).sort_values(["Need a teacher", "Classes", "Code"],
+                                                ascending=[False, False, True]).reset_index(drop=True)
+            lk = f"tt_list_{st.session_state.get('tt_list_k', 0)}"
+
+            def _pick_subject(key=lk, frame=lst):
+                rows = st.session_state[key]["selection"]["rows"]
+                if rows:
+                    st.session_state["wl_subject"] = frame.iloc[rows[0]]["Code"]
+                    st.session_state["tt_list_k"] = st.session_state.get("tt_list_k", 0) + 1
+
+            st.dataframe(
+                lst.drop(columns="Code"), hide_index=True, use_container_width=True, key=lk,
+                on_select=_pick_subject, selection_mode="single-row",
+                column_config={"Subject": st.column_config.TextColumn("Subject", width="large"),
+                               "Need a teacher": st.column_config.NumberColumn("Need a teacher")},
+            )
+            st.caption("Click a subject to open it." + (f" Counts are for {tt_campus}." if tt_campus else ""))
+
+    elif tt_view == "By subject":
+        code = bar_subject
+        label_ = subj_labels.get(code, code)
+        quals = wsub.statuses(pool_df, class_df, alloc_df, code)
+        sc_all = wtt.of_subject(blk_classes, code)
+        sc = sc_all if tt_campus is None else sc_all[sc_all["Campus"] == tt_campus]
+        n_open_s = int((~wtt.assigned(sc)).sum())
+        _section(
+            f"{label_} · {tb['Name']}",
+            f"{len(sc)} class(es), {n_open_s} needing a teacher" + (f", at {tt_campus}." if tt_campus else ".")
+            + " Add its classes, then assign a teacher to each.",
+            help="Teachers are listed free and able to teach this subject first: available then (Availability), "
+            "at the class's campus (their profile, or that session's availability), not already teaching in that "
+            "slot, and Approved / Interested / Taught before for this subject. Pick another subject under "
+            "**Subject** at the top.",
+        )
+        s_cas = st.toggle("Sessionals only", key="tt_s_cas",
+                          help="List only Teacher (Casual) staff as teachers.")
+        resp_all = wavail.with_profile_campuses(wavail.responses(avail_df, tt_session, block=tt_block)[0], staff_df)
+        active = set(staff_df.loc[staff_df["Active"].str.upper() != "FALSE", "Staff"])
+        cands = sorted(n for n in staff_names if n in active and (n in in_view or n in quals)
+                       and (not s_cas or n in casuals))
+        s_hrs, s_lim = _block_limits(tt_lb)
+        s_rank = {x: i for i, x in enumerate(wtt.STATUSES)}
+
+        def _people_for(day, per, campus):
+            ppl = wtt.slot_people(blk_classes, resp_all, cands, day, per, campus)
+            ppl["This subject"] = [quals.get(n, "") for n in ppl["Staff"]]
+            ppl["This block"] = [_fmt_load(s_hrs.get(n, 0.0), s_lim.get(n)) for n in ppl["Staff"]]
+            return ppl.assign(_a=ppl["Status"].map(s_rank),
+                              _q=ppl["This subject"].map(lambda q: wsub.RANK.get(q, 9))).sort_values(
+                ["_a", "_q", "Staff"]).drop(columns=["_a", "_q"]).reset_index(drop=True)
+
+        def _who(ppl):
+            st_of, q_of = dict(zip(ppl["Staff"], ppl["Status"])), dict(zip(ppl["Staff"], ppl["This subject"]))
+            return lambda n: n + "".join(f" · {x.lower()}" for x in (
+                q_of.get(n), None if st_of.get(n) == wtt.AVAILABLE else st_of.get(n)) if x) if n else "Needs a teacher"
+
+        s_dd = {d: i for i, d in enumerate(cfg.AVAILABILITY_DAYS)}
+        s_pp = {x: i for i, x in enumerate(cfg.AVAILABILITY_PERIODS)}
+        cl = sc.assign(_d=sc["Day"].map(s_dd), _t=sc["Time"].map(s_pp)).sort_values(["_d", "_t", "Campus"])
+
+        def _cls_text(cid):
+            r_ = cl.set_index("ID").loc[cid]
+            return (f"{cfg.AVAILABILITY_DAYS.get(r_['Day'], r_['Day'])} {r_['Time']} · {r_['Campus'] or 'no campus'}"
+                    f" · {r_['Staff'] or 'needs a teacher'}")
+
+        left, right = st.columns([1, 1], gap="large")
+        with left:
+            st.markdown("**1 · Add a class**")
+            n1, n2 = st.columns(2)
+            if tt_campus:
+                camp_new = tt_campus
+                n1.text_input("Campus", tt_campus, disabled=True, key=f"tt_s_campro_{code}")
+            else:
+                camp_new = n1.selectbox("Campus", campuses, index=None, placeholder="Pick a campus",
+                                        key=f"tt_s_camp_{code}")
+            free_ct = wtt.free_for_subject(blk_classes, resp_all, cands, quals, camp_new) if camp_new else {}
+            slot_keys = [f"{d}|{x}" for d in wtt.DAYS for x in wtt.PERIODS]
+            sl = n2.selectbox(
+                "Day and time", slot_keys, index=None, placeholder="Pick a day and time",
+                key=f"tt_s_slot_{code}_{tt_lb}",
+                format_func=lambda k: f"{cfg.AVAILABILITY_DAYS[k.split('|')[0]]} {k.split('|')[1]}" + (
+                    f" · {free_ct[tuple(k.split('|'))]} free" if camp_new else ""),
+                help="With a campus picked, each time says how many people who can teach this subject are free "
+                "then.",
+            )
+            n3, n4 = st.columns(2)
+            ppl_new = _people_for(*sl.split("|"), camp_new) if sl and camp_new else None
+            t_new = n3.selectbox(
+                "Teacher (optional)", [""] + ([] if ppl_new is None else list(ppl_new["Staff"])),
+                format_func=_who(ppl_new) if ppl_new is not None else (lambda n: n or "Needs a teacher"),
+                key=f"tt_s_tnew_{code}_{tt_lb}_{sl}_{camp_new}",
+                help="Free people who can teach it come first. Leave it as Needs a teacher to staff it later.",
+            )
+            s_progs = [x for x in wsub.programs_of(subj_df.loc[subj_df["Code"].map(wsub.norm_code) == code,
+                                                                "Programs"].iloc[0]) if x != wsub.ALL_PROGRAMS] \
+                if code in set(subj_df["Code"].map(wsub.norm_code)) else []
+            prog_new = (disc_filter[0] if len(disc_filter) == 1 else s_progs[0] if s_progs else None)
+            pr_new = n4.selectbox("Program", disciplines, key=f"tt_s_prog_{code}",
+                                  index=disciplines.index(prog_new) if prog_new in disciplines else None,
+                                  placeholder="Pick a program")
+            if st.button("Add class", icon=":material/add:", type="primary", disabled=not (camp_new and sl),
+                         key=f"tt_s_add_{code}_{tt_lb}"):
+                d_new, p_new = sl.split("|")
+                _add_rows(CLASSES, [{"ID": wstore.new_id(), "Staff": t_new, "Session": tt_session, "Block": tt_block,
+                                     "Day": d_new, "Time": p_new, "Campus": camp_new, "Discipline": pr_new or "",
+                                     "Subject": label_, "DI hrs/wk": "", "Notes": ""}])
+                st.toast("Class added — press Save to keep it.")
+                st.rerun()
+
+        with right:
+            st.markdown("**2 · Assign a teacher**")
+            if cl.empty:
+                st.caption("Add a class first.")
+            else:
+                ids = list(cl["ID"])
+                want = st.session_state.pop("tt_pick", None)
+                open_ids = [i_ for i_, a_ in zip(cl["ID"], wtt.assigned(cl)) if not a_]
+                k_cls = f"tt_s_cls_{code}_{tt_lb}_{tt_camp}"
+                if want in ids:
+                    st.session_state[k_cls] = want
+                elif st.session_state.get(k_cls) not in ids:
+                    st.session_state[k_cls] = open_ids[0] if open_ids else ids[0]
+                cid = st.selectbox("Class", ids, format_func=_cls_text, key=k_cls)
+                r_c = cl.set_index("ID").loc[cid]
+                ppl = _people_for(r_c["Day"], r_c["Time"], r_c["Campus"] or None)
+                ppl = ppl[ppl["Staff"] != r_c["Staff"]]       # not the one already teaching it
+                t_pick = st.selectbox(
+                    "Teacher", list(ppl["Staff"]), format_func=_who(ppl), key=f"tt_s_t_{cid}",
+                    index=0 if len(ppl) and ppl.iloc[0]["Status"] == wtt.AVAILABLE else None,
+                    placeholder="Pick a teacher",
+                )
+                a1, a2 = st.columns(2)
+                if a1.button("Assign", icon=":material/person_add:", type="primary", disabled=not t_pick,
+                             use_container_width=True, key=f"tt_s_assign_{cid}"):
+                    _update_rows(CLASSES, {cid: {"Staff": t_pick}})
+                    _bump()
+                    st.toast(f"{t_pick} assigned — press Save to keep it.")
                     st.rerun()
-
-                # who can teach the subject: open classes' subjects first
-                in_slot_codes = list(dict.fromkeys(
-                    wsub.code_of(x) for x in pd.concat([slot_cls[~wtt.assigned(slot_cls)], slot_cls])["Subject"]
-                    if wsub.code_of(x)))
-                q_opts = in_slot_codes + [c for c in prog_labels if c not in in_slot_codes]
-                q1, q2 = st.columns([3, 1], vertical_alignment="bottom")
-                q_code = q1.selectbox(
-                    "Who can teach", q_opts, format_func=_subject_text,
-                    index=(q_opts.index(bar_subject) if bar_subject in q_opts else 0 if in_slot_codes else None),
-                    placeholder="Pick a subject to see who can teach it",
-                    key=f"tt_q_{tt_lb}_{day_}_{per_}_{bar_subject}",
-                    help="Approved / Interested come from the Subjects tab; Taught before from any timetable or "
-                    "teaching line for the subject.")
-                only_cas = q2.toggle("Sessionals only", key="tt_cas")
-                quals = wsub.statuses(pool_df, class_df, alloc_df, q_code) if q_code else {}
-                people["Can teach it"] = [quals.get(n, "") for n in people["Staff"]]
-                if only_cas:
-                    people = people[people["Staff"].isin(casuals)]
-                rank = {s: i for i, s in enumerate(wtt.STATUSES)}
-                people = people.assign(
-                    _a=people["Status"].map(rank), _q=people["Can teach it"].map(lambda q: wsub.RANK.get(q, 9))
-                ).sort_values(["_a", "_q", "Staff"]).drop(columns=["_a", "_q"]).reset_index(drop=True)
-                free = list(people.loc[people["Status"] == wtt.AVAILABLE, "Staff"])
-
-                left, right = st.columns([1, 1], gap="large")
-                with left:
-                    st.markdown("**Classes in this slot**")
-                    if slot_cls.empty:
-                        st.caption("No classes yet.")
-                    # quick assign: an open class + someone free
-                    open_cls = slot_cls[~wtt.assigned(slot_cls)]
-                    if not open_cls.empty:
-                        with st.form(f"tt_assign_{tt_lb}_{day_}_{per_}_{tt_camp}", border=False):
-                            fa, fb = st.columns(2)
-                            cls_id = fa.selectbox(
-                                "Class needing a teacher", list(open_cls["ID"]),
-                                format_func=lambda i: " · ".join(
-                                    x for x in (open_cls.set_index("ID").at[i, "Subject"] or "(no subject)",
-                                                open_cls.set_index("ID").at[i, "Campus"]) if x))
-                            order = free + [n for n in people["Staff"] if n not in free]
-                            status_of = dict(zip(people["Staff"], people["Status"]))
-                            can_of = dict(zip(people["Staff"], people["Can teach it"]))
-                            teacher = fb.selectbox(
-                                "Teacher", order, index=0 if free else None, placeholder="Pick a teacher",
-                                format_func=lambda n: n + "".join(
-                                    f" · {x.lower()}" for x in (can_of.get(n), None if status_of.get(n) ==
-                                                                wtt.AVAILABLE else status_of.get(n)) if x))
-                            if st.form_submit_button("Assign", icon=":material/person_add:", type="primary") \
-                                    and teacher:
-                                _update_rows(CLASSES, {cls_id: {"Staff": teacher}})
-                                _bump()
-                                st.toast(f"{teacher} assigned — press Save to keep it.")
-                                st.rerun()
-                    with st.expander("Add a class to this slot", icon=":material/add:", expanded=slot_cls.empty):
-                        with st.form(f"tt_add_{tt_lb}_{day_}_{per_}_{tt_camp}", border=False):
-                            fa, fb = st.columns(2)
-                            subj = fa.selectbox("Subject", list(prog_labels.values()), index=None,
-                                                placeholder="Pick or type a subject", accept_new_options=True,
-                                                help="The subjects of the Program picked at the top, and shared "
-                                                "ones." if disc_filter else None)
-                            prog = fb.selectbox("Program", disciplines, placeholder="Pick a program",
-                                                index=disciplines.index(disc_filter[0])
-                                                if len(disc_filter) == 1 and disc_filter[0] in disciplines else None)
-                            fc, fd = st.columns(2)
-                            camp = tt_campus or fc.selectbox("Campus", campuses, index=None, placeholder="Pick a campus")
-                            if tt_campus:
-                                fc.text_input("Campus", tt_campus, disabled=True)
-                            t_new = fd.selectbox("Teacher (optional)", [""] + free + [n for n in people["Staff"]
-                                                                                    if n not in free],
-                                                 format_func=lambda n: n or "Needs a teacher")
-                            if st.form_submit_button("Add class", icon=":material/add:", type="primary"):
-                                _add_rows(CLASSES, [{"ID": wstore.new_id(), "Staff": t_new, "Session": tt_session,
-                                                     "Block": tt_block, "Day": day_, "Time": per_,
-                                                     "Campus": camp or "", "Discipline": prog or "",
-                                                     "Subject": (subj or "").strip(), "DI hrs/wk": "",
-                                                     "Notes": ""}])
-                                st.toast("Class added — press Save to keep it.")
-                                st.rerun()
-                    if not slot_cls.empty:
-                        st.caption("Change or remove classes here:")
-                        edit_table(CLASSES, slot_cls, CLASS_COLUMNS,
-                                   ["Staff", "Subject", "Campus", "Discipline", "DI hrs/wk", "Notes"],
-                                   {"Session": tt_session, "Block": tt_block, "Day": day_, "Time": per_,
-                                    "Campus": tt_campus or ""},
-                                   key=f"ed_tt_{tt_lb}_{day_}_{per_}_{tt_camp}")
-                with right:
-                    n_q = sum(1 for n in free if people.set_index("Staff").at[n, "Can teach it"])
-                    st.markdown(f"**Who can teach** · {len(free)} free" + (f" ({n_q} for this subject)"
-                                                                           if q_code else ""))
+                if r_c["Staff"] and a2.button("Clear teacher", icon=":material/person_remove:",
+                                              use_container_width=True, key=f"tt_s_clear_{cid}"):
+                    _update_rows(CLASSES, {cid: {"Staff": ""}})
+                    _bump()
+                    st.rerun()
+                with st.expander(f"Who can teach it then · {int((ppl['Status'] == wtt.AVAILABLE).sum())} free",
+                                 icon=":material/group:"):
                     st.dataframe(
-                        people[["Staff", "Status", "Can teach it", "This block", "Teaching"]], hide_index=True,
-                        use_container_width=True, height=min(38 + 35 * len(people), 460),
-                        column_config={
-                            "Staff": st.column_config.TextColumn("Name"),
-                            "This block": st.column_config.TextColumn(
-                                "This block", help="Their hours in this block (teaching + duties) against their "
-                                "role's limit × FTE × the block's weeks."),
-                            "Can teach it": st.column_config.TextColumn("This subject"),
-                            "Teaching": st.column_config.TextColumn("Already teaching here"),
-                        },
+                        ppl[["Staff", "Status", "This subject", "This block", "Teaching"]], hide_index=True,
+                        use_container_width=True, height=min(38 + 35 * max(len(ppl), 1), 360),
+                        column_config={"Staff": st.column_config.TextColumn("Name"),
+                                       "Teaching": st.column_config.TextColumn("Already teaching then")},
                     )
+
+        st.markdown("**Its classes**" + (f" at {tt_campus}" if tt_campus else ""))
+        if cl.empty:
+            st.caption("None yet.")
+        else:
+            show_cl = pd.DataFrame({
+                "Day": cl["Day"].map(lambda d: cfg.AVAILABILITY_DAYS.get(d, d)), "Time": cl["Time"],
+                "Campus": cl["Campus"], "Teacher": cl["Staff"].where(cl["Staff"].str.strip() != "", "Needs a teacher"),
+                "Program": cl["Discipline"]})
+            st.dataframe(
+                show_cl.style.apply(lambda col: ["color: #990033; font-weight: 600" if v == "Needs a teacher" else ""
+                                                 for v in col], subset=["Teacher"]),
+                hide_index=True, use_container_width=True)
+            with st.expander("Change or remove its classes", icon=":material/edit:"):
+                edit_table(CLASSES, cl.drop(columns=["_d", "_t"]), CLASS_COLUMNS,
+                           ["Staff", "Day", "Time", "Campus", "Discipline", "DI hrs/wk", "Notes"],
+                           {"Session": tt_session, "Block": tt_block, "Subject": label_, "Campus": tt_campus or ""},
+                           key=f"ed_tt_s_{code}_{tt_lb}_{tt_camp}")
+
+    else:
+        _section(
+            f"{tb['Name']} · {tt_session}",
+            f"{len(shown_cls)} " + (", ".join(disc_filter) + " " if disc_filter else "") + f"class(es), {n_open} "
+            "needing a teacher, " + (f"at {tt_campus}." if tt_campus else "across all campuses."),
+            help="Each cell is a day and time slot: how many classes run in it, how many still need a teacher, and "
+            "how many people are free to teach in it — available then (Availability tab), at this campus, and not "
+            f"already teaching in that slot. A class is one slot a week ({cfg.CLASS_HOURS:g} DI hrs/wk for the "
+            "block) unless its row says otherwise; assigned classes count in everyone's workload. "
+            "**Click a slot to see its classes and who can teach them.**",
+        )
+        if not people_names:
+            st.info("Nobody matches the filters at the top.")
+        else:
+            sg = wtt.slot_grid(blk_classes, tt_resp, people_names, tt_campus, shown=prog_cls)
+
+            def _slot_text(r) -> str:
+                if not r["Classes"]:
+                    return f"{r['Free']} free" if r["Free"] else "—"
+                t = f"{r['Classes']} class" + ("es" if r["Classes"] > 1 else "")
+                if r["Unassigned"]:
+                    t += f" · {r['Unassigned']} open"
+                return t + f" · {r['Free']} free"
+
+            days = list(cfg.AVAILABILITY_DAYS)
+            tt_view = pd.DataFrame(
+                [{"Time": p, **{cfg.AVAILABILITY_DAYS[d]: _slot_text(sg[(sg["Day"] == d) & (sg["Period"] == p)].iloc[0])
+                                for d in days}} for p in cfg.AVAILABILITY_PERIODS])
+
+            def _tt_css(df: pd.DataFrame) -> pd.DataFrame:
+                css = pd.DataFrame("", index=df.index, columns=df.columns)
+                for i, p in enumerate(cfg.AVAILABILITY_PERIODS):
+                    for d in days:
+                        r = sg[(sg["Day"] == d) & (sg["Period"] == p)].iloc[0]
+                        if r["Unassigned"]:
+                            css.loc[i, cfg.AVAILABILITY_DAYS[d]] = "background-color: rgba(153, 0, 51, 0.16); font-weight: 600"
+                        elif r["Classes"]:
+                            css.loc[i, cfg.AVAILABILITY_DAYS[d]] = "background-color: rgba(84, 162, 75, 0.18)"
+                return css
+
+            ev = st.dataframe(
+                tt_view.style.apply(_tt_css, axis=None), hide_index=True, use_container_width=True,
+                column_config={"Time": st.column_config.TextColumn("Time", pinned=True, width=120)},
+                on_select="rerun", selection_mode="single-cell",
+                key=f"tt_grid_{st.session_state.get('tt_grid_k', 0)}",
+            )
+            _legend(("", [("Needs a teacher (open)", "rgba(153, 0, 51, 0.45)"),
+                          ("All classes staffed", "rgba(84, 162, 75, 0.6)")]))
+            cells = ev.selection.cells if ev else []
+            if cells and cells[0][1] != "Time":
+                row_, col_ = cells[0]
+                day_key = next(d for d, name in cfg.AVAILABILITY_DAYS.items() if name == col_)
+                st.session_state["tt_slot"] = (day_key, cfg.AVAILABILITY_PERIODS[row_])
+            slot_pick = st.session_state.get("tt_slot")
+
+            if not slot_pick:
+                st.caption("Click a slot to see its classes and who can teach them. *Free* = available then, at "
+                           "this campus, and not already teaching in that slot.")
+            else:
+                day_, per_ = slot_pick
+                hrs, lim = _block_limits(tt_lb)
+                people = wtt.slot_people(blk_classes, tt_resp, people_names, day_, per_, tt_campus)
+                people["This block"] = [_fmt_load(hrs.get(n, 0.0), lim.get(n)) for n in people["Staff"]]
+                slot_cls = wtt.in_slot(shown_cls, day_, per_)
+                with st.container(border=True):
+                    h1, h2 = st.columns([5, 1], vertical_alignment="center")
+                    h1.markdown(f"#### {cfg.AVAILABILITY_DAYS[day_]} {per_} · {tb['Name']}"
+                                + (f" · {tt_campus}" if tt_campus else ""))
+                    if h2.button("Close", icon=":material/close:", use_container_width=True, key="tt_close"):
+                        st.session_state.pop("tt_slot", None)
+                        st.session_state["tt_grid_k"] = st.session_state.get("tt_grid_k", 0) + 1
+                        st.rerun()
+
+                    # who can teach the subject: open classes' subjects first
+                    in_slot_codes = list(dict.fromkeys(
+                        wsub.code_of(x) for x in pd.concat([slot_cls[~wtt.assigned(slot_cls)], slot_cls])["Subject"]
+                        if wsub.code_of(x)))
+                    q_opts = in_slot_codes + [c for c in prog_labels if c not in in_slot_codes]
+                    q1, q2 = st.columns([3, 1], vertical_alignment="bottom")
+                    q_code = q1.selectbox(
+                        "Who can teach", q_opts, format_func=_subject_text,
+                        index=(q_opts.index(bar_subject) if bar_subject in q_opts else 0 if in_slot_codes else None),
+                        placeholder="Pick a subject to see who can teach it",
+                        key=f"tt_q_{tt_lb}_{day_}_{per_}_{bar_subject}",
+                        help="Approved / Interested come from the Subjects tab; Taught before from any timetable or "
+                        "teaching line for the subject.")
+                    only_cas = q2.toggle("Sessionals only", key="tt_cas")
+                    quals = wsub.statuses(pool_df, class_df, alloc_df, q_code) if q_code else {}
+                    people["Can teach it"] = [quals.get(n, "") for n in people["Staff"]]
+                    if only_cas:
+                        people = people[people["Staff"].isin(casuals)]
+                    rank = {s: i for i, s in enumerate(wtt.STATUSES)}
+                    people = people.assign(
+                        _a=people["Status"].map(rank), _q=people["Can teach it"].map(lambda q: wsub.RANK.get(q, 9))
+                    ).sort_values(["_a", "_q", "Staff"]).drop(columns=["_a", "_q"]).reset_index(drop=True)
+                    free = list(people.loc[people["Status"] == wtt.AVAILABLE, "Staff"])
+
+                    left, right = st.columns([1, 1], gap="large")
+                    with left:
+                        st.markdown("**Classes in this slot**")
+                        if slot_cls.empty:
+                            st.caption("No classes yet.")
+                        # quick assign: an open class + someone free
+                        open_cls = slot_cls[~wtt.assigned(slot_cls)]
+                        if not open_cls.empty:
+                            with st.form(f"tt_assign_{tt_lb}_{day_}_{per_}_{tt_camp}", border=False):
+                                fa, fb = st.columns(2)
+                                cls_id = fa.selectbox(
+                                    "Class needing a teacher", list(open_cls["ID"]),
+                                    format_func=lambda i: " · ".join(
+                                        x for x in (open_cls.set_index("ID").at[i, "Subject"] or "(no subject)",
+                                                    open_cls.set_index("ID").at[i, "Campus"]) if x))
+                                order = free + [n for n in people["Staff"] if n not in free]
+                                status_of = dict(zip(people["Staff"], people["Status"]))
+                                can_of = dict(zip(people["Staff"], people["Can teach it"]))
+                                teacher = fb.selectbox(
+                                    "Teacher", order, index=0 if free else None, placeholder="Pick a teacher",
+                                    format_func=lambda n: n + "".join(
+                                        f" · {x.lower()}" for x in (can_of.get(n), None if status_of.get(n) ==
+                                                                    wtt.AVAILABLE else status_of.get(n)) if x))
+                                if st.form_submit_button("Assign", icon=":material/person_add:", type="primary") \
+                                        and teacher:
+                                    _update_rows(CLASSES, {cls_id: {"Staff": teacher}})
+                                    _bump()
+                                    st.toast(f"{teacher} assigned — press Save to keep it.")
+                                    st.rerun()
+                        with st.expander("Add a class to this slot", icon=":material/add:", expanded=slot_cls.empty):
+                            with st.form(f"tt_add_{tt_lb}_{day_}_{per_}_{tt_camp}", border=False):
+                                fa, fb = st.columns(2)
+                                subj = fa.selectbox("Subject", list(prog_labels.values()), index=None,
+                                                    placeholder="Pick or type a subject", accept_new_options=True,
+                                                    help="The subjects of the Program picked at the top, and shared "
+                                                    "ones." if disc_filter else None)
+                                prog = fb.selectbox("Program", disciplines, placeholder="Pick a program",
+                                                    index=disciplines.index(disc_filter[0])
+                                                    if len(disc_filter) == 1 and disc_filter[0] in disciplines else None)
+                                fc, fd = st.columns(2)
+                                camp = tt_campus or fc.selectbox("Campus", campuses, index=None, placeholder="Pick a campus")
+                                if tt_campus:
+                                    fc.text_input("Campus", tt_campus, disabled=True)
+                                t_new = fd.selectbox("Teacher (optional)", [""] + free + [n for n in people["Staff"]
+                                                                                        if n not in free],
+                                                     format_func=lambda n: n or "Needs a teacher")
+                                if st.form_submit_button("Add class", icon=":material/add:", type="primary"):
+                                    _add_rows(CLASSES, [{"ID": wstore.new_id(), "Staff": t_new, "Session": tt_session,
+                                                         "Block": tt_block, "Day": day_, "Time": per_,
+                                                         "Campus": camp or "", "Discipline": prog or "",
+                                                         "Subject": (subj or "").strip(), "DI hrs/wk": "",
+                                                         "Notes": ""}])
+                                    st.toast("Class added — press Save to keep it.")
+                                    st.rerun()
+                        if not slot_cls.empty:
+                            st.caption("Change or remove classes here:")
+                            edit_table(CLASSES, slot_cls, CLASS_COLUMNS,
+                                       ["Staff", "Subject", "Campus", "Discipline", "DI hrs/wk", "Notes"],
+                                       {"Session": tt_session, "Block": tt_block, "Day": day_, "Time": per_,
+                                        "Campus": tt_campus or ""},
+                                       key=f"ed_tt_{tt_lb}_{day_}_{per_}_{tt_camp}")
+                    with right:
+                        n_q = sum(1 for n in free if people.set_index("Staff").at[n, "Can teach it"])
+                        st.markdown(f"**Who can teach** · {len(free)} free" + (f" ({n_q} for this subject)"
+                                                                               if q_code else ""))
+                        st.dataframe(
+                            people[["Staff", "Status", "Can teach it", "This block", "Teaching"]], hide_index=True,
+                            use_container_width=True, height=min(38 + 35 * len(people), 460),
+                            column_config={
+                                "Staff": st.column_config.TextColumn("Name"),
+                                "This block": st.column_config.TextColumn(
+                                    "This block", help="Their hours in this block (teaching + duties) against their "
+                                    "role's limit × FTE × the block's weeks."),
+                                "Can teach it": st.column_config.TextColumn("This subject"),
+                                "Teaching": st.column_config.TextColumn("Already teaching here"),
+                            },
+                        )
 
 
 # ---------------------------------------------------------------- people

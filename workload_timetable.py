@@ -110,6 +110,24 @@ def slot_people(block_classes: pd.DataFrame, resp: pd.DataFrame, staff: list[str
         drop=True)
 
 
+def of_subject(classes: pd.DataFrame, code: str) -> pd.DataFrame:
+    """The classes whose Subject starts with `code`."""
+    return classes[pd.Series([wsub.code_of(x) == code for x in classes["Subject"]], index=classes.index, dtype=bool)]
+
+
+def free_for_subject(block_classes: pd.DataFrame, resp: pd.DataFrame, staff: list[str], quals: dict,
+                     campus: str | None) -> dict[tuple[str, str], int]:
+    """{(day, period): how many people who can teach the subject (`quals`)
+    are free then at `campus`} — to pick a slot for a new class."""
+    able = [n for n in staff if n in quals]
+    out = {}
+    for d in DAYS:
+        for p in PERIODS:
+            ppl = slot_people(block_classes, resp, able, d, p, campus)
+            out[(d, p)] = int((ppl["Status"] == AVAILABLE).sum())
+    return out
+
+
 def in_programs(classes: pd.DataFrame, programs, codes) -> pd.Series:
     """Which classes belong to the programs picked: their Program is one of
     them, or it's blank and the subject is one of theirs (`codes`)."""

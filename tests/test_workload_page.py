@@ -95,3 +95,24 @@ def test_picking_a_program_narrows_the_subject_lists(monkeypatch):
     assert any(o.startswith("SPRT1010") for o in every)            # a Business-only elective
     assert not any(o.startswith("SPRT1010") for o in arts)
     assert any(o.startswith("BEHV2017") for o in arts) and len(arts) == len(every) - 2   # all-diploma ones stay
+
+
+def test_timetable_by_subject_adds_a_class_and_assigns_a_teacher(monkeypatch):
+    monkeypatch.setenv("WL_HARNESS_DATA", "subjects")
+    at = AppTest.from_file(HARNESS, default_timeout=60)
+    at.run()
+    next(s for s in at.selectbox if s.label == "Subject").set_value("BUSM1047").run()   # Cas Ng is approved
+    next(s for s in at.selectbox if s.key == "tt_s_camp_BUSM1047").set_value("Parramatta").run()
+    next(s for s in at.selectbox if s.label == "Day and time").set_value("Mon|8-11am").run()
+    next(b for b in at.button if b.label == "Add class").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    cls = at.session_state["wl_data"]["wl_classes"]
+    assert len(cls) == 1 and cls.iloc[0]["Subject"].startswith("BUSM1047") and cls.iloc[0]["Campus"] == "Parramatta"
+    assert cls.iloc[0]["Staff"] == "" and cls.iloc[0]["Discipline"] == "Business"
+
+    teacher = next(s for s in at.selectbox if s.label == "Teacher")
+    assert teacher.options[0].startswith("Cas Ng · approved")       # qualified people first
+    teacher.set_value("Cas Ng").run()
+    next(b for b in at.button if b.label == "Assign").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert at.session_state["wl_data"]["wl_classes"].iloc[0]["Staff"] == "Cas Ng"

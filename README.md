@@ -109,9 +109,18 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   target. All in `workload_config.ROLES`.
 - **Calendar** — each block of the year: start date and teaching weeks.
   Hours = DI hrs/wk × these weeks; "to date" counts the weeks passed.
-- **Timetable** — the main place teaching is entered. Pick a block (SU2,
-  AB1–4, SB1–4, SU1 — it opens on the current or next block) and a campus;
-  a Mon–Fri × time-slot grid shows each slot's classes, how many need a
+- **Timetable** — the main place teaching is entered, one block at a time
+  (SU2, AB1–4, SB1–4, SU1 — it opens on the current or next block). Two
+  views:
+  - **By subject** (the default, for program coordinators): the
+    program's subjects with their class and needs-a-teacher counts; pick
+    one (there or under Subject at the top), then **1 · Add a class** —
+    campus, day and time (each time shows how many people who can teach
+    the subject are free then), optional teacher, program — and
+    **2 · Assign a teacher** to each of its classes, with people free then
+    and Approved / Interested / Taught before for the subject listed first.
+    Its classes are listed below, with an editor to change or remove them.
+  - **Week grid**: a Mon–Fri × time-slot grid shows each slot's classes, how many need a
   teacher (crimson) and how many people are **free**: available then
   (Availability), at that campus, and not already teaching in that slot.
   Click a slot for its classes, an *Assign* form (free people first) and
@@ -173,7 +182,8 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   their allowance (role limit × FTE × the teaching weeks; casuals have
   none), coloured Over / Healthy / Light / Casual, with a table that adds
   their year status; who has nothing yet; and the classes needing a
-  teacher — click one to open its slot on the Timetable (and show its block).
+  teacher — click one to open it on the Timetable (its subject, or its slot
+  in the week grid, and its block).
   The whole year shows the year view below.
 - **Dashboard, whole year** — in sections. **Summary**: tiles for staff, on track /
   over / under, hours this year and blocks over limit (each with a small
