@@ -105,6 +105,7 @@ DISCIPLINES: list[str] = [
     "Building Design and Construction",
     "Business",
     "Creative Industries and Communications",
+    "Culture, Society and Justice",
     "Education Studies",
     "Enabling Programs",
     "Engineering Studies",
@@ -112,6 +113,7 @@ DISCIPLINES: list[str] = [
     "Information and Communication Technology",
     "Science",
     "Social Sciences",
+    "Sport",
 ]
 
 # --- Year plan ---------------------------------------------------------------

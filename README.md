@@ -23,6 +23,7 @@ Axes* (Koh & Roffey, Sept 2026).
 | `workload_upload.py` — bulk staff / teaching upload from Excel | done |
 | `workload_availability.py` — teaching availability and slot coverage | done |
 | `workload_timetable.py` — classes in block × day × time slots, who's free to teach them | done |
+| `workload_subjects.py` — the subject list and who can teach each subject (the teaching pool) | done |
 | `pages/2_Workload_Management.py` — supervisor dashboard and editors | live |
 
 167 tests passing. Google Sheet setup: see `SETUP_GOOGLE_SHEET.md`, then
@@ -100,9 +101,22 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   its row says otherwise; assigned classes count in the workload
   everywhere. Campuses are `workload_config.CAMPUSES` (placeholders — rename
   there).
+- **Subjects** — **Sessional pool**: pick a subject (optionally narrowed
+  by program) to list everyone who can teach it — **Approved**,
+  **Interested** (both set here or on People) or **Taught before** (any
+  timetabled class or teaching line whose subject starts with the code) —
+  with their campuses, free slots and hours for a chosen block, and their
+  availability pills; *Sessionals only* (Teacher (Casual)) is on by
+  default. **Subject list**: code, name, programs (`;`-separated, or *All
+  diplomas*), type, active. *Add The College's published electives* fills
+  in the 25 electives from The College's Elective Subjects Guide
+  (`workload_subjects.SEED`); core subjects aren't published, so they're
+  added by hand. On the Timetable, a slot's *Who can teach* shows each
+  person's standing for the class's subject (qualified people first, with a
+  Sessionals only switch), and *Add a class* picks from the subject list.
 - **People** — one person's profile: role, FTE, target and pace, hours per
-  block, their classes, other teaching and duties (all editable) and their
-  availability pills.
+  block, their classes, other teaching and duties (all editable), the
+  subjects they can teach (and have taught) and their availability pills.
 - **Other teaching** — teaching that isn't on the Timetable: one line per
   class/subject: person, session (dropdown), block (1–4 or All),
   discipline, DI hours/week. Added to the timetabled classes.
@@ -163,8 +177,9 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   any) decide who counts as free on the Timetable. Respects the sidebar
   filters.
 
-**Memory.** Eight tabs, created on first save: `wl_staff`, `wl_allocations`,
-`wl_adjustments`, `wl_calendar`, `wl_year_plans`, `wl_availability`, `wl_classes`, and `wl_log` (append-only: who changed which field, from
+**Memory.** Ten tabs, created on first save: `wl_staff`, `wl_allocations`,
+`wl_adjustments`, `wl_calendar`, `wl_year_plans`, `wl_availability`, `wl_classes`, `wl_subjects`,
+`wl_subject_staff`, and `wl_log` (append-only: who changed which field, from
 what, to what, when; removed rows keep their contents). They live in their
 own Sheet (`workload_store.DEFAULT_SHEET_ID`), which must be shared with the
 service account as an Editor; `[workload] sheet_id` in secrets overrides it.

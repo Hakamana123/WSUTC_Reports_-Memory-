@@ -1,4 +1,4 @@
-"""Workload Management's memory: eight tabs in its own Google Sheet.
+"""Workload Management's memory: ten tabs in its own Google Sheet.
 
   * `wl_staff`        — who's on the team: employee no, role, FTE, supervisor.
   * `wl_allocations`  — teaching: one line per class/subject a person teaches in
@@ -15,6 +15,9 @@
   * `wl_classes`      — the timetable: one row per class — block, day, time
                         slot, campus, subject — and who teaches it (blank =
                         needs a teacher). Assigned classes count as teaching.
+  * `wl_subjects`     — the subject list: code, name, programs, core/elective.
+  * `wl_subject_staff` — who can teach each subject: one row per person per
+                        subject, Approved or Interested (the teaching pool).
   * `wl_log`          — append-only history across all of them: who changed
                         which field, from what, to what, when — and the full
                         contents of anything removed. Never edited.
@@ -85,7 +88,10 @@ CLASSES = Table(
     ["Staff", "Session", "Block", "Day", "Time", "Campus", "Discipline", "Subject", "DI hrs/wk", "Notes"],
     ("Subject", "Session", "Block", "Day", "Time"),
 )
-TABLES = {t.name: t for t in (STAFF, ALLOCATIONS, ADJUSTMENTS, CALENDAR, PLANS, AVAILABILITY, CLASSES)}
+SUBJECTS = Table("wl_subjects", ["Code", "Subject", "Programs", "Type", "Active", "Notes"], ("Code",))
+POOL = Table("wl_subject_staff", ["Staff", "Code", "Status", "Notes"], ("Staff", "Code"))
+TABLES = {t.name: t for t in (STAFF, ALLOCATIONS, ADJUSTMENTS, CALENDAR, PLANS, AVAILABILITY, CLASSES,
+                              SUBJECTS, POOL)}
 
 LOG_NAME = "wl_log"
 LOG_COLUMNS = ["At", "By", "Table", "ID", "Row", "Change", "Field", "From", "To"]
