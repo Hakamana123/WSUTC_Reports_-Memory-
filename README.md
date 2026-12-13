@@ -74,8 +74,13 @@ their role's Direct Instruction (DI) hrs/wk × FTE × 36 teaching weeks — 576 
 for a full-time Teacher (The College Enterprise Agreement 2022, Sch B 2.7).
 **One filter bar** at the top, under the title, drives every tab: **Year**;
 **Showing** — a block (opens on the current block, or the next one in a
-break), a session (its blocks added up) or the whole year; **Program** (people
-teaching in it this year, and its subjects); **Supervisor**; and an optional
+break), a session (its blocks added up) or the whole year; **Program** — for program
+coordinators: every subject list on the page (Subject, the Timetable's,
+People's) shows only that program's subjects, ones shared with other
+programs, and all-diploma electives; the Timetable and Dashboard show its
+classes (Program column, or blank and one of its subjects; people still
+count as busy in any class); and people are those teaching in it this
+year, based in it, or able to teach one of its subjects; **Supervisor**; and an optional
 **Subject** (its sessional pool on Subjects, and who can teach it in a
 Timetable slot). The Timetable works one block at a time (the current block
 when a session or the year is showing); Availability uses the block or

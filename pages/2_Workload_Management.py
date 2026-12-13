@@ -261,8 +261,11 @@ disc_filter = f_prog.multiselect(
 supervisors = sorted({s for s in staff_df["Supervisor"] if s})
 sup_filter = f_sup.multiselect("Supervisor", supervisors, key="wl_sup", placeholder="Everyone",
                                help="The staff these people supervise.")
-subj_opts = [c for c in subj_labels if not disc_filter or any(wsub.in_program(
-    subj_df.loc[subj_df["Code"].map(wsub.norm_code) == c, "Programs"].iloc[0], p_) for p_ in disc_filter)]
+# with a Program picked, every subject list on the page is that program's: its own subjects, ones it shares
+# with other programs, and electives open to all diplomas
+prog_codes = wsub.program_codes(subj_df, disc_filter) if disc_filter else None
+prog_labels = subj_labels if prog_codes is None else {c: lb for c, lb in subj_labels.items() if c in prog_codes}
+subj_opts = list(prog_labels)
 if st.session_state.get("wl_subject") not in subj_opts:
     st.session_state.pop("wl_subject", None)      # e.g. no longer in the programs picked
 bar_subject = f_subj.selectbox(
@@ -288,8 +291,11 @@ in_view = set(staff_df.loc[staff_df["Active"].str.upper() != "FALSE", "Staff"])
 if sup_filter:
     in_view &= set(staff_df.loc[staff_df["Supervisor"].isin(sup_filter), "Staff"])
 if disc_filter:
-    in_view &= set(teach_df.loc[teach_df["Session"].isin(year_sessions)
-                                & teach_df["Discipline"].isin(disc_filter), "Staff"])
+    # the program's people: teaching in it this year, based in it, or able to teach one of its subjects
+    in_view &= (set(teach_df.loc[teach_df["Session"].isin(year_sessions)
+                                 & teach_df["Discipline"].isin(disc_filter), "Staff"])
+                | set(staff_df.loc[staff_df["Home discipline"].isin(disc_filter), "Staff"])
+                | set(pool_df.loc[pool_df["Code"].map(wsub.norm_code).isin(prog_codes), "Staff"]))
 
 
 # --------------------------------------------------------------------------
@@ -899,6 +905,8 @@ with tab_dash:
         # a boolean Series, not a list: an empty list would select no columns
         d_cls = class_df[pd.Series([(s, b) in d_keys for s, b in zip(class_df["Session"], class_df["Block"])],
                                    index=class_df.index, dtype=bool)]
+        if disc_filter:
+            d_cls = d_cls[wtt.in_programs(d_cls, disc_filter, prog_codes)]
         d_open = d_cls[~wtt.assigned(d_cls)]
         busy = pl[pl["Hours"] > 0]
         idle = sorted(pl.loc[pl["Hours"] <= 0, "Staff"])
@@ -1623,13 +1631,14 @@ with tab_tt:
     tt_resp, _ = wavail.responses(avail_df, tt_session, staff=in_view, block=tt_block)
     tt_resp = wavail.with_profile_campuses(tt_resp, staff_df)
     blk_classes = wtt.in_block(class_df, tt_session, tt_block)
-    shown_cls = blk_classes if tt_campus is None else blk_classes[blk_classes["Campus"] == tt_campus]
+    prog_cls = blk_classes if not disc_filter else blk_classes[wtt.in_programs(blk_classes, disc_filter, prog_codes)]
+    shown_cls = prog_cls if tt_campus is None else prog_cls[prog_cls["Campus"] == tt_campus]
     n_open = int((~wtt.assigned(shown_cls)).sum())
 
     _section(
         f"{tb['Name']} · {tt_session}",
-        f"{len(shown_cls)} class(es), {n_open} needing a teacher, "
-        + (f"at {tt_campus}." if tt_campus else "across all campuses."),
+        f"{len(shown_cls)} " + (", ".join(disc_filter) + " " if disc_filter else "") + f"class(es), {n_open} "
+        "needing a teacher, " + (f"at {tt_campus}." if tt_campus else "across all campuses."),
         help="Each cell is a day and time slot: how many classes run in it, how many still need a teacher, and "
         "how many people are free to teach in it — available then (Availability tab), at this campus, and not "
         f"already teaching in that slot. A class is one slot a week ({cfg.CLASS_HOURS:g} DI hrs/wk for the "
@@ -1641,7 +1650,7 @@ with tab_tt:
     if not people_names:
         st.info("Nobody matches the filters at the top.")
     else:
-        sg = wtt.slot_grid(blk_classes, tt_resp, people_names, tt_campus)
+        sg = wtt.slot_grid(blk_classes, tt_resp, people_names, tt_campus, shown=prog_cls)
 
         def _slot_text(r) -> str:
             if not r["Classes"]:
@@ -1704,7 +1713,7 @@ with tab_tt:
                 in_slot_codes = list(dict.fromkeys(
                     wsub.code_of(x) for x in pd.concat([slot_cls[~wtt.assigned(slot_cls)], slot_cls])["Subject"]
                     if wsub.code_of(x)))
-                q_opts = in_slot_codes + [c for c in subj_labels if c not in in_slot_codes]
+                q_opts = in_slot_codes + [c for c in prog_labels if c not in in_slot_codes]
                 q1, q2 = st.columns([3, 1], vertical_alignment="bottom")
                 q_code = q1.selectbox(
                     "Who can teach", q_opts, format_func=_subject_text,
@@ -1756,9 +1765,13 @@ with tab_tt:
                     with st.expander("Add a class to this slot", icon=":material/add:", expanded=slot_cls.empty):
                         with st.form(f"tt_add_{tt_lb}_{day_}_{per_}_{tt_camp}", border=False):
                             fa, fb = st.columns(2)
-                            subj = fa.selectbox("Subject", list(subj_labels.values()), index=None,
-                                                placeholder="Pick or type a subject", accept_new_options=True)
-                            prog = fb.selectbox("Program", disciplines, index=None, placeholder="Pick a program")
+                            subj = fa.selectbox("Subject", list(prog_labels.values()), index=None,
+                                                placeholder="Pick or type a subject", accept_new_options=True,
+                                                help="The subjects of the Program picked at the top, and shared "
+                                                "ones." if disc_filter else None)
+                            prog = fb.selectbox("Program", disciplines, placeholder="Pick a program",
+                                                index=disciplines.index(disc_filter[0])
+                                                if len(disc_filter) == 1 and disc_filter[0] in disciplines else None)
                             fc, fd = st.columns(2)
                             camp = tt_campus or fc.selectbox("Campus", campuses, index=None, placeholder="Pick a campus")
                             if tt_campus:
@@ -1889,7 +1902,7 @@ with tab_person:
         _section("Subjects they can teach", "The teaching pool: what the Timetable and Subjects tab use to "
                  "find who can teach a subject.")
         mine = wsub.person_codes(pool_df, pp_who)
-        opts = list(dict.fromkeys(list(subj_labels) + mine[wsub.APPROVED] + mine[wsub.INTERESTED]))
+        opts = list(dict.fromkeys(list(prog_labels) + mine[wsub.APPROVED] + mine[wsub.INTERESTED]))
         with st.form(f"pp_pool_{pp_who}_{st.session_state['wl_ver']}", border=False):
             f1, f2 = st.columns(2)
             ap = f1.multiselect("Approved to teach", opts, default=mine[wsub.APPROVED], format_func=_subject_text,

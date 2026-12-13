@@ -79,3 +79,15 @@ def test_timetabled_classes_count_in_the_year():
     cal = pd.DataFrame(columns=wstore.CALENDAR.all_columns)
     grid, load = rules.year_grid(staff, alloc, pd.DataFrame(columns=wstore.ADJUSTMENTS.all_columns), cal, "27")
     assert grid.loc[0, "AB1 h"] == cfg.CLASS_HOURS * cfg.BLOCK_DATES[("27 AUT", "1")][1]
+
+
+def test_a_programs_classes_and_the_grid_for_them():
+    c = classes({"Discipline": "Business", "Subject": "BUSM1045 Marketing"},
+                {"Discipline": "Arts", "Subject": "ARTS1001", "Day": "Tue"},
+                {"Discipline": "", "Subject": "BEHV2017 Mental Health", "Day": "Wed"},
+                {"Discipline": "Arts", "Subject": "BEHV2017 Mental Health", "Day": "Thu", "Staff": "Ana"})
+    mask = tt.in_programs(c, ["Business"], {"BUSM1045", "BEHV2017"})
+    assert list(mask) == [True, False, True, False]        # an Arts class of a shared subject stays Arts'
+    resp, _ = av.responses(avail(("Ana", [MON_AM], "")), S, block="1")
+    g = tt.slot_grid(c, resp, ["Ana"], None, shown=c[mask]).set_index(["Day", "Period"])
+    assert g.loc[("Tue", "8-11am"), "Classes"] == 0 and g.loc[("Mon", "8-11am"), "Classes"] == 1

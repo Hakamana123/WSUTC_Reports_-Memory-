@@ -168,3 +168,10 @@ def test_profile_campuses_fill_blank_availability():
     resp = pd.DataFrame({"Staff": ["Ana", "Ben", "Cy"], "Campuses": ["Liverpool", "", ""]})
     staff = pd.DataFrame({"Staff": ["Ana", "Ben", "Cy"], "Campuses": ["Parramatta", "Kingswood; Bankstown", ""]})
     assert list(av.with_profile_campuses(resp, staff)["Campuses"]) == ["Liverpool", "Kingswood; Bankstown", ""]
+
+
+def test_program_codes_are_its_own_shared_and_all_diploma_subjects():
+    subjects = pd.DataFrame({"Code": ["busm1045", "ARTS1001", "BEHV2017", "SCIE1000"],
+                             "Programs": ["Business; Arts", "Arts", "All diplomas", "Science"]})
+    assert ws.program_codes(subjects, ["Arts"]) == {"BUSM1045", "ARTS1001", "BEHV2017"}
+    assert ws.program_codes(subjects, ["Business", "Science"]) == {"BUSM1045", "BEHV2017", "SCIE1000"}

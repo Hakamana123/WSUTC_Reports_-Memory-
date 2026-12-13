@@ -22,6 +22,7 @@ import pandas as pd
 
 import workload_availability as wavail
 import workload_config as cfg
+import workload_subjects as wsub
 
 DAYS = list(cfg.AVAILABILITY_DAYS)          # "Mon", …
 PERIODS = cfg.AVAILABILITY_PERIODS
@@ -109,12 +110,22 @@ def slot_people(block_classes: pd.DataFrame, resp: pd.DataFrame, staff: list[str
         drop=True)
 
 
+def in_programs(classes: pd.DataFrame, programs, codes) -> pd.Series:
+    """Which classes belong to the programs picked: their Program is one of
+    them, or it's blank and the subject is one of theirs (`codes`)."""
+    progs = set(programs)
+    return pd.Series([d in progs or (not str(d).strip() and wsub.code_of(s) in codes)
+                      for d, s in zip(classes["Discipline"], classes["Subject"])], index=classes.index, dtype=bool)
+
+
 def slot_grid(block_classes: pd.DataFrame, resp: pd.DataFrame, staff: list[str],
-              campus: str | None) -> pd.DataFrame:
+              campus: str | None, shown: pd.DataFrame | None = None) -> pd.DataFrame:
     """One row per day × period of a block: how many classes there are (at
-    `campus`, or every campus), how many need a teacher, and how many people
-    are available and free."""
-    shown = block_classes if campus is None else block_classes[block_classes["Campus"] == campus]
+    `campus`, or every campus; of `shown`, if given, e.g. one program's), how
+    many need a teacher, and how many people are available and free (busy in
+    any class, shown or not)."""
+    shown = block_classes if shown is None else shown
+    shown = shown if campus is None else shown[shown["Campus"] == campus]
     rows = []
     for d in DAYS:
         for p in PERIODS:

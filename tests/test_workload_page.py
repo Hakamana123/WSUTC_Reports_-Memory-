@@ -82,3 +82,16 @@ def test_suggested_sessionals_can_be_added_to_a_subjects_pool(monkeypatch):
     sug = wsub.suggestions(at.session_state["wl_data"]["wl_staff"], df[df["Code"] == "SPRT1010"].iloc[0].to_dict())
     assert list(sug["Staff"]) == ["Cas Ng", "Bo Li"]
     assert any(b.label.startswith("Add as Approved") for b in at.button)
+
+
+def test_picking_a_program_narrows_the_subject_lists(monkeypatch):
+    monkeypatch.setenv("WL_HARNESS_DATA", "subjects")
+    at = AppTest.from_file(HARNESS, default_timeout=60)
+    at.run()
+    every = next(s for s in at.selectbox if s.label == "Subject").options
+    next(m for m in at.multiselect if m.label == "Program").set_value(["Arts"]).run()
+    arts = next(s for s in at.selectbox if s.label == "Subject").options
+    assert not at.exception, [e.message for e in at.exception]
+    assert any(o.startswith("SPRT1010") for o in every)            # a Business-only elective
+    assert not any(o.startswith("SPRT1010") for o in arts)
+    assert any(o.startswith("BEHV2017") for o in arts) and len(arts) == len(every) - 2   # all-diploma ones stay

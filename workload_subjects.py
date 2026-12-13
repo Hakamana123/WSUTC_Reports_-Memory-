@@ -152,6 +152,13 @@ def suggestions(staff: pd.DataFrame, subject: dict, already=(), casual_only: boo
     return out.sort_values(["Score", "Staff"], ascending=[False, True]).reset_index(drop=True)
 
 
+def program_codes(subjects: pd.DataFrame, programs) -> set[str]:
+    """The codes of the subjects in any of `programs`: their own, shared with
+    other programs, and those open to all diplomas."""
+    return {norm_code(c) for c, p in zip(subjects["Code"], subjects["Programs"])
+            if any(in_program(p, x) for x in programs)}
+
+
 def with_program(value, program: str) -> str:
     """The Programs cell with `program` added (unchanged if it's already in,
     or open to all diplomas)."""
