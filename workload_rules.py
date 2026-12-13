@@ -239,6 +239,23 @@ def pace(to_date: float, expected: float | None, left: float | None, possible: f
     return PACE_ON
 
 
+def _rows_of(table, name: str, sessions=None) -> list[dict]:
+    """One person's rows of `table` (a DataFrame, or the person's rows already
+    as a list of dicts — see by_staff), optionally only for `sessions`."""
+    if isinstance(table, pd.DataFrame):
+        table = table[table["Staff"] == name].to_dict("records")
+    return [r for r in table if sessions is None or r["Session"] in sessions]
+
+
+def by_staff(table: pd.DataFrame) -> dict[str, list[dict]]:
+    """{name: their rows as dicts}: split once, so the per-person sums below
+    don't filter the whole table again for every person."""
+    out: dict[str, list[dict]] = {}
+    for r in table.to_dict("records"):
+        out.setdefault(r["Staff"], []).append(r)
+    return out
+
+
 def person_year(
     staff: dict,
     allocations: pd.DataFrame,
@@ -256,8 +273,8 @@ def person_year(
     plan = plan or {}
     sessions = {b["Session"] for b in blocks}
 
-    alloc = allocations[(allocations["Staff"] == name) & allocations["Session"].isin(sessions)]
-    adj = adjustments[(adjustments["Staff"] == name) & adjustments["Session"].isin(sessions)]
+    alloc = _rows_of(allocations, name, sessions)
+    adj = _rows_of(adjustments, name, sessions)
 
     teaching = teaching_done = duties = duties_done = 0.0
     by_discipline: dict[str, float] = {}
@@ -266,8 +283,8 @@ def person_year(
         s, b, w = blk["Session"], blk["Block"], blk["weeks"]
         done = elapsed_weeks(blk["start"], w, as_at)
         sname = s.partition(" ")[2]
-        for _, r in alloc[alloc["Session"] == s].iterrows():
-            if not in_block(r["Block"], b):
+        for r in alloc:
+            if r["Session"] != s or not in_block(r["Block"], b):
                 continue
             h = num(r["DI hrs/wk"])
             teaching += h * w
@@ -275,8 +292,8 @@ def person_year(
             d = r["Discipline"] or "(none)"
             by_discipline[d] = by_discipline.get(d, 0.0) + h * w
             by_session[sname] += h * w
-        for _, a in adj[adj["Session"] == s].iterrows():
-            if not in_block(a["Block"], b):
+        for a in adj:
+            if a["Session"] != s or not in_block(a["Block"], b):
                 continue
             aw = min(num(a["Weeks"]), w) if num(a["Weeks"]) > 0 else w
             h = duty_hours_per_week(a, role, f)
@@ -321,8 +338,8 @@ def person_year(
         "Disciplines": " · ".join(
             f"{d} {h:g}h" for d, h in sorted(by_discipline.items(), key=lambda kv: -kv[1])
         ),
-        "Acting": ", ".join(sorted({a for a in (_acting(r) for _, r in adj.iterrows()) if a})),
-        "Adjustments": "; ".join(describe_adjustment(a) for _, a in adj.iterrows()),
+        "Acting": ", ".join(sorted({a for a in (_acting(r) for r in adj) if a})),
+        "Adjustments": "; ".join(describe_adjustment(a) for a in adj),
         "Plan": plan.get("Plan", ""),
         "Summer hrs needed": num(plan.get("Summer hrs needed")) or None,
         "Likelihood": plan.get("Likelihood", ""),
@@ -363,7 +380,8 @@ def summarise_year(
     blocks = calendar_blocks(calendar, yy)
     by_name = {} if plans is None else plans_by_staff(plans, yy)
     active = staff[staff["Active"].str.upper() != "FALSE"]
-    rows = [person_year(s, allocations, adjustments, blocks, as_at, by_name.get(s["Staff"]))
+    al, ad = by_staff(allocations), by_staff(adjustments)
+    rows = [person_year(s, al.get(s["Staff"], []), ad.get(s["Staff"], []), blocks, as_at, by_name.get(s["Staff"]))
             for s in active.to_dict("records")]
     return pd.DataFrame(rows)
 
@@ -413,15 +431,15 @@ def person_blocks(staff: dict, allocations: pd.DataFrame, adjustments: pd.DataFr
     f = fte(staff.get("FTE"))
     limit = role_limit(role, f)
     weeks = {(c["Session"], c["Block"]): c["weeks"] for c in calendar_blocks(calendar, yy)}
-    alloc = allocations[allocations["Staff"] == name]
-    adj = adjustments[adjustments["Staff"] == name]
+    alloc = _rows_of(allocations, name)
+    adj = _rows_of(adjustments, name)
     out = {}
     for s, b, label in cfg.GRID_BLOCKS:
         session = f"{yy} {s}"
         w = weeks.get((session, b), 0.0)
         subjects, duties, hours = [], [], 0.0
-        for _, r in alloc[alloc["Session"] == session].iterrows():
-            if not in_block(r["Block"], b):
+        for r in alloc:
+            if r["Session"] != session or not in_block(r["Block"], b):
                 continue
             hours += num(r["DI hrs/wk"]) * w
             disc = str(r["Discipline"]).strip()
@@ -430,8 +448,8 @@ def person_blocks(staff: dict, allocations: pd.DataFrame, adjustments: pd.DataFr
                 subj += f" ({disc})"
             if subj not in subjects:
                 subjects.append(subj)
-        for _, a in adj[adj["Session"] == session].iterrows():
-            if not in_block(a["Block"], b):
+        for a in adj:
+            if a["Session"] != session or not in_block(a["Block"], b):
                 continue
             aw = min(num(a["Weeks"]), w) if num(a["Weeks"]) > 0 else w
             h = duty_hours_per_week(a, role, f) * aw
@@ -456,8 +474,9 @@ def period_loads(staff: pd.DataFrame, allocations: pd.DataFrame, adjustments: pd
     by_label = {lb: (s, b) for s, b, lb in cfg.GRID_BLOCKS}
     w = sum(weeks.get((f"{yy} {by_label[lb][0]}", by_label[lb][1]), 0.0) for lb in labels)
     rows = []
+    al, ad = by_staff(allocations), by_staff(adjustments)
     for st_ in staff[staff["Active"].str.upper() != "FALSE"].to_dict("records"):
-        blocks = person_blocks(st_, allocations, adjustments, calendar, yy)
+        blocks = person_blocks(st_, al.get(st_["Staff"], []), ad.get(st_["Staff"], []), calendar, yy)
         mine = {lb: blocks[lb] for lb in labels if lb in blocks}
         hours = sum(c["hours"] for c in mine.values())
         limit = role_limit(st_.get("Role", ""), fte(st_.get("FTE")))
@@ -496,8 +515,9 @@ def year_grid(staff: pd.DataFrame, allocations: pd.DataFrame, adjustments: pd.Da
     something in it — see person_blocks."""
     active = staff[staff["Active"].str.upper() != "FALSE"]
     rows, load = [], {}
+    al, ad = by_staff(allocations), by_staff(adjustments)
     for s in active.to_dict("records"):
-        blocks = person_blocks(s, allocations, adjustments, calendar, yy)
+        blocks = person_blocks(s, al.get(s["Staff"], []), ad.get(s["Staff"], []), calendar, yy)
         row = {"Staff": s["Staff"], "Role": s.get("Role", ""), "Program": s.get("Home discipline", "")}
         for label in grid_labels():
             cell = blocks.get(label)

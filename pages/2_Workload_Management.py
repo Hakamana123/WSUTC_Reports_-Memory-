@@ -358,14 +358,20 @@ def edit_table(table, visible: pd.DataFrame, column_config: dict, order: list[st
             view[c] = pd.to_datetime(view[c], errors="coerce").dt.date
     view = view[["ID"] + order].reset_index(drop=True)
 
+    ed_key = f"{key}_{st.session_state['wl_ver']}"
     edited = st.data_editor(
         view,
         column_config={"ID": None, **column_config},
         num_rows=num_rows,
         hide_index=True,
         use_container_width=True,
-        key=f"{key}_{st.session_state['wl_ver']}",
+        key=ed_key,
     )
+    # nothing typed into this table yet: skip comparing every row (slow on big tables)
+    ed_state = st.session_state.get(ed_key)
+    if isinstance(ed_state, dict) and not any(ed_state.get(k) for k in ("edited_rows", "added_rows",
+                                                                         "deleted_rows")):
+        return
 
     df = data[table.name].set_index("ID", drop=False)
     before = view.set_index("ID", drop=False)
