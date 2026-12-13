@@ -1,10 +1,12 @@
 """Teaching availability: when each person can teach, and how well each
 day × time slot is covered.
 
-One row per person per session in `wl_availability`, a TRUE in each slot
-column (`workload_config.AVAILABILITY_SLOTS`) they can teach. Coverage is
-never stored: it's counted here from those rows, against a target number of
-people per slot that the viewer sets.
+One row per person per session in `wl_availability` (Block "All"), a TRUE
+in each slot column (`workload_config.AVAILABILITY_SLOTS`) they can teach,
+and the campuses they teach at (blank = any). A row for a particular block
+replaces the session's row for that block. Coverage is never stored: it's
+counted here from those rows, against a target number of people per slot
+that the viewer sets.
 """
 
 from __future__ import annotations
@@ -18,6 +20,26 @@ import workload_config as cfg
 SLOTS = cfg.AVAILABILITY_SLOTS
 DAYS = list(cfg.AVAILABILITY_DAYS)          # "Mon", …
 PERIODS = cfg.AVAILABILITY_PERIODS
+ALL = "All"
+
+
+def block_of(value) -> str:
+    """An availability row's block: blank (rows from before blocks) = All."""
+    v = str(value).strip()
+    return v if v and v.lower() not in ("nan", "none") else ALL
+
+
+def campus_list(value) -> list[str]:
+    """ "Campus A; Online" → ["Campus A", "Online"]; blank = [] (any campus)."""
+    return [c.strip() for c in str(value).replace(",", ";").split(";")
+            if c.strip() and c.strip().lower() not in ("nan", "none")]
+
+
+def at_campus(value, campus: str | None) -> bool:
+    """Whether someone whose Campuses cell is `value` teaches at `campus`
+    (None = any campus will do)."""
+    names = campus_list(value)
+    return campus is None or not names or campus in names
 
 
 def slot(day: str, period: str) -> str:
@@ -29,16 +51,26 @@ def ticked(value) -> bool:
     return str(value).strip().upper() == "TRUE"
 
 
-def responses(availability: pd.DataFrame, session: str, staff=None) -> tuple[pd.DataFrame, list[str]]:
-    """Each person's availability for `session`: one row per person — the
-    last one in the table if they have several — with the slot columns as
-    booleans. Optionally only the named staff. Also returns the names that
-    had more than one row, so the page can point them out."""
-    rows = availability[(availability["Session"] == session) & (availability["Staff"].str.strip() != "")]
+def responses(availability: pd.DataFrame, session: str, staff=None,
+              block: str | None = None) -> tuple[pd.DataFrame, list[str]]:
+    """Each person's availability for `session` — or for one `block` of it,
+    where a row for that block replaces their session row: one row per
+    person — the last one in the table if they have several — with the slot
+    columns as booleans. Optionally only the named staff. Also returns the
+    names that had more than one row for the same block, so the page can
+    point them out."""
+    rows = availability[(availability["Session"] == session) & (availability["Staff"].str.strip() != "")].copy()
+    rows["Block"] = rows["Block"].map(block_of) if "Block" in rows else ALL
     if staff is not None:
         rows = rows[rows["Staff"].isin(staff)]
-    dupes = sorted(rows.loc[rows["Staff"].duplicated(), "Staff"].unique())
-    rows = rows.drop_duplicates("Staff", keep="last").copy()
+    wanted = [ALL] if block in (None, ALL) else [ALL, str(block)]
+    rows = rows[rows["Block"].isin(wanted)]
+    dupes = sorted(rows.loc[rows[["Staff", "Block"]].duplicated(), "Staff"].unique())
+    # a block's own row (sorted after All) wins over the session's
+    rows = (rows.assign(_b=(rows["Block"] != ALL).astype(int), _i=range(len(rows)))
+            .sort_values(["_b", "_i"]).drop_duplicates("Staff", keep="last").drop(columns=["_b", "_i"]))
+    if "Campuses" not in rows:
+        rows["Campuses"] = ""
     for s in SLOTS:
         rows[s] = rows[s].map(ticked) if s in rows else False
     rows["Slots"] = rows[SLOTS].sum(axis=1).astype(int)
@@ -104,12 +136,16 @@ def by_period(resp: pd.DataFrame, cov: pd.DataFrame) -> pd.DataFrame:
 
 
 def entry(availability: pd.DataFrame, staff: str, session: str, slots: set[str],
-          email: str = "", notes: str = "") -> tuple[str | None, dict]:
-    """One person's availability for a session as a row: (the ID of their
-    existing row to update — the last one if there are several — or None for
-    a new row, and the values). Every slot gets TRUE or FALSE, so a slot
-    untouched on a resubmission is cleared rather than kept."""
-    values = {"Staff": staff, "Email": email, "Session": session, "Notes": notes,
+          email: str = "", notes: str = "", block: str = ALL, campuses=()) -> tuple[str | None, dict]:
+    """One person's availability for a session (or one block of it) as a
+    row: (the ID of their existing row for that session and block to update
+    — the last one if there are several — or None for a new row, and the
+    values). Every slot gets TRUE or FALSE, so a slot untouched on a
+    resubmission is cleared rather than kept."""
+    block = block_of(block)
+    values = {"Staff": staff, "Email": email, "Session": session, "Block": block,
+              "Campuses": "; ".join(campuses), "Notes": notes,
               **{s: "TRUE" if s in slots else "FALSE" for s in SLOTS}}
-    mine = availability[(availability["Staff"] == staff) & (availability["Session"] == session)]
+    blocks = availability["Block"].map(block_of) if "Block" in availability else pd.Series(ALL, availability.index)
+    mine = availability[(availability["Staff"] == staff) & (availability["Session"] == session) & (blocks == block)]
     return (mine["ID"].iloc[-1] if not mine.empty else None), values

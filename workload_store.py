@@ -1,4 +1,4 @@
-"""Workload Management's memory: seven tabs in its own Google Sheet.
+"""Workload Management's memory: eight tabs in its own Google Sheet.
 
   * `wl_staff`        — who's on the team: employee no, role, FTE, supervisor.
   * `wl_allocations`  — teaching: one line per class/subject a person teaches in
@@ -8,8 +8,13 @@
   * `wl_calendar`     — each block's start date and number of teaching weeks.
   * `wl_year_plans`   — per person per year: target override, hours allocated
                         outside the teaching lines, and the underload plan.
-  * `wl_availability` — per person per session: a TRUE per day × time period
-                        they can teach (workload_config.AVAILABILITY_SLOTS).
+  * `wl_availability` — per person per session (and optionally per block):
+                        a TRUE per day × time period they can teach
+                        (workload_config.AVAILABILITY_SLOTS), and the
+                        campuses they teach at.
+  * `wl_classes`      — the timetable: one row per class — block, day, time
+                        slot, campus, subject — and who teaches it (blank =
+                        needs a teacher). Assigned classes count as teaching.
   * `wl_log`          — append-only history across all of them: who changed
                         which field, from what, to what, when — and the full
                         contents of anything removed. Never edited.
@@ -72,10 +77,15 @@ PLANS = Table(
 )
 AVAILABILITY = Table(
     "wl_availability",
-    ["Staff", "Email", "Session"] + cfg.AVAILABILITY_SLOTS + ["Notes"],
-    ("Staff", "Session"),
+    ["Staff", "Email", "Session", "Block", "Campuses"] + cfg.AVAILABILITY_SLOTS + ["Notes"],
+    ("Staff", "Session", "Block"),
 )
-TABLES = {t.name: t for t in (STAFF, ALLOCATIONS, ADJUSTMENTS, CALENDAR, PLANS, AVAILABILITY)}
+CLASSES = Table(
+    "wl_classes",
+    ["Staff", "Session", "Block", "Day", "Time", "Campus", "Discipline", "Subject", "DI hrs/wk", "Notes"],
+    ("Subject", "Session", "Block", "Day", "Time"),
+)
+TABLES = {t.name: t for t in (STAFF, ALLOCATIONS, ADJUSTMENTS, CALENDAR, PLANS, AVAILABILITY, CLASSES)}
 
 LOG_NAME = "wl_log"
 LOG_COLUMNS = ["At", "By", "Table", "ID", "Row", "Change", "Field", "From", "To"]

@@ -113,3 +113,33 @@ def test_availability_saves_and_logs():
     wstore.save(b, log, AVAILABILITY, df, {df.loc[0, "ID"]}, set(), by="Pat")
     entries = wstore.load_log(log)
     assert entries.loc[0, "Field"] == TUE_AM and entries.loc[0, "Row"] == f"Ana · {S}"
+
+
+def test_block_row_replaces_session_row_for_that_block_only():
+    df = rows(("Ana", [MON_AM]), ("Ben", [MON_AM]))
+    block3 = rows(("Ana", [TUE_AM]))
+    block3["Block"] = "3"
+    df = pd.concat([df, block3], ignore_index=True)
+    whole, dupes = av.responses(df, S)
+    assert whole.set_index("Staff").loc["Ana", MON_AM] and not dupes      # session view ignores block rows
+    b3, _ = av.responses(df, S, block="3")
+    ana = b3.set_index("Staff").loc["Ana"]
+    assert ana[TUE_AM] and not ana[MON_AM]
+    assert list(b3["Staff"]) == ["Ana", "Ben"]                             # Ben falls back to his session row
+    b1, _ = av.responses(df, S, block="1")
+    assert b1.set_index("Staff").loc["Ana", MON_AM]
+
+
+def test_entry_matches_on_block_and_records_campuses():
+    df = rows(("Ana", [MON_AM]))
+    rid, values = av.entry(df, "Ana", S, {TUE_AM}, block="2", campuses=["Campus A", "Online"])
+    assert rid is None and values["Block"] == "2" and values["Campuses"] == "Campus A; Online"
+    rid, values = av.entry(df, "Ana", S, set())
+    assert rid == df["ID"].iloc[0] and values["Block"] == "All"
+
+
+def test_campuses_blank_means_any():
+    assert av.campus_list("Campus A; Online") == ["Campus A", "Online"]
+    assert av.at_campus("", "Campus B") and av.at_campus("Campus B", "Campus B")
+    assert not av.at_campus("Campus A", "Campus B")
+    assert av.at_campus("Campus A", None)

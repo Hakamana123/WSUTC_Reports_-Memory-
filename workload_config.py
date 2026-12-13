@@ -186,6 +186,29 @@ AVAILABILITY_DAYS: dict[str, str] = {
 AVAILABILITY_PERIODS: list[str] = ["8-11am", "11:30am-2:30pm", "3-6pm", "6-9pm"]
 AVAILABILITY_SLOTS: list[str] = [f"{d} {p}" for d in AVAILABILITY_DAYS for p in AVAILABILITY_PERIODS]
 
+# Availability is entered per session (Block "All"); a row for a particular
+# block replaces it for that block (e.g. away in Autumn block 3).
+AVAILABILITY_BLOCKS: list[str] = ["All", "1", "2", "3", "4"]
+
+# --- Timetable ---------------------------------------------------------------
+# Where classes run. PLACEHOLDERS: rename to the real campuses here (anything
+# already in the Sheet is offered as well). Availability can name the
+# campuses someone teaches at; blank = any.
+CAMPUSES: list[str] = ["Campus A", "Campus B", "Campus C", "Online"]
+
+# A class is one slot a week, so one class = this many DI hrs/wk unless its
+# row says otherwise. Several classes can share a slot, each with its own
+# teacher; one person in two classes in the same slot is a clash.
+CLASS_HOURS: float = 3
+
+# The blocks of a year, as people say them, keyed by the grid label.
+BLOCK_NAMES: dict[str, str] = {
+    "SU2": "Summer block 2 (Jan)",
+    "AB1": "Autumn block 1", "AB2": "Autumn block 2", "AB3": "Autumn block 3", "AB4": "Autumn block 4",
+    "SB1": "Spring block 1", "SB2": "Spring block 2", "SB3": "Spring block 3", "SB4": "Spring block 4",
+    "SU1": "Summer block 1 (Nov)",
+}
+
 # Coverage: a slot with fewer people available than this is short. The
 # Availability tab lets the viewer change it; this is where it starts.
 AVAILABILITY_TARGET: int = 3

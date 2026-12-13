@@ -35,16 +35,17 @@ import workload_export as wexport
 import workload_rules as rules
 import workload_import as wimport
 import workload_store as wstore
+import workload_timetable as wtt
 import workload_upload as wupload
 
 # Streamlit Cloud pulls a new commit without restarting Python: this page is
 # re-read from disk every run, but helper modules imported before the pull
 # (store.py, via IA Mapping) stay as the old code until the app is rebooted.
 # Reload them, in dependency order, so a push always takes effect here.
-for _m in (store, cfg, rules, wstore, wimport, wexport, wupload, wavail):
+for _m in (store, cfg, rules, wstore, wimport, wexport, wupload, wavail, wtt):
     importlib.reload(_m)
 
-from workload_store import ADJUSTMENTS, ALLOCATIONS, AVAILABILITY, CALENDAR, PLANS, STAFF  # noqa: E402
+from workload_store import ADJUSTMENTS, ALLOCATIONS, AVAILABILITY, CALENDAR, CLASSES, PLANS, STAFF  # noqa: E402
 
 st.set_page_config(page_title="Workload Management", page_icon=":material/assignment:", layout="wide")
 auth.require_access()
@@ -122,7 +123,10 @@ data: dict[str, pd.DataFrame] = st.session_state["wl_data"]
 pending: dict[str, dict[str, set]] = st.session_state["wl_pending"]
 staff_df, alloc_df, adj_df = data[STAFF.name], data[ALLOCATIONS.name], data[ADJUSTMENTS.name]
 cal_df, plans_df = data[CALENDAR.name], data[PLANS.name]
-avail_df = data[AVAILABILITY.name]
+avail_df, class_df = data[AVAILABILITY.name], data[CLASSES.name]
+# all the teaching the workload counts: the Teaching tab's lines plus every
+# assigned class on the timetable
+teach_df = pd.concat([alloc_df, wtt.as_allocations(class_df)], ignore_index=True)
 
 
 def _fmt(v) -> str:
@@ -186,7 +190,7 @@ def _plain(label: str) -> str:
 this_year = pd.Timestamp.today().year
 default_session = rules.default_session()
 years = sorted(
-    {str(s).partition(" ")[0] for t in (alloc_df, adj_df, cal_df) for s in t["Session"] if s}
+    {str(s).partition(" ")[0] for t in (alloc_df, adj_df, cal_df, class_df) for s in t["Session"] if s}
     | {str(y).strip()[-2:] for y in plans_df["Year"] if str(y).strip()}
     | {f"{y % 100:02d}" for y in (this_year - 1, this_year, this_year + 1)}
 )
@@ -203,7 +207,7 @@ as_at = pd.Timestamp(st.sidebar.date_input(
 ))
 supervisors = sorted({s for s in staff_df["Supervisor"] if s})
 sup_filter = st.sidebar.multiselect("Supervisor", supervisors, help="Show the staff you supervise.")
-disciplines = sorted(set(cfg.DISCIPLINES) | {d for d in alloc_df["Discipline"] if d}
+disciplines = sorted(set(cfg.DISCIPLINES) | {d for d in teach_df["Discipline"] if d}
                      | {d for d in staff_df["Home discipline"] if d})
 disc_filter = st.sidebar.multiselect(
     "Program", disciplines,
@@ -228,8 +232,8 @@ in_view = set(staff_df.loc[staff_df["Active"].str.upper() != "FALSE", "Staff"])
 if sup_filter:
     in_view &= set(staff_df.loc[staff_df["Supervisor"].isin(sup_filter), "Staff"])
 if disc_filter:
-    in_view &= set(alloc_df.loc[alloc_df["Session"].isin(year_sessions)
-                                & alloc_df["Discipline"].isin(disc_filter), "Staff"])
+    in_view &= set(teach_df.loc[teach_df["Session"].isin(year_sessions)
+                                & teach_df["Discipline"].isin(disc_filter), "Staff"])
 
 
 # --------------------------------------------------------------------------
@@ -338,7 +342,7 @@ def edit_table(table, visible: pd.DataFrame, column_config: dict, order: list[st
 
     # a renamed staff member keeps their teaching and duties
     for old_name, new_name in renames.items():
-        for t in (ALLOCATIONS, ADJUSTMENTS, PLANS, AVAILABILITY):
+        for t in (ALLOCATIONS, ADJUSTMENTS, PLANS, AVAILABILITY, CLASSES):
             tdf = data[t.name]
             hit = tdf["Staff"] == old_name
             if hit.any():
@@ -391,6 +395,24 @@ ADJ_COLUMNS = {
                                          help="e.g. dates, approval reference."),
 }
 ADJ_ORDER = ["Staff", "Session", "Block", "Weeks", "Type", "Acting role", "DI relief hrs/wk", "Notes"]
+# campuses: the configured list first, then any others already in the Sheet
+campuses = list(dict.fromkeys(cfg.CAMPUSES + sorted({c for c in class_df["Campus"] if c} - set(cfg.CAMPUSES))))
+CLASS_COLUMNS = {
+    "Staff": st.column_config.SelectboxColumn("✏️ Teacher", options=staff_names,
+                                              help="Who teaches it. Blank = needs a teacher."),
+    "Session": st.column_config.SelectboxColumn("✏️ Session", options=year_sessions, required=True, width="small"),
+    "Block": st.column_config.SelectboxColumn("✏️ Block", options=cfg.BLOCKS, required=True, width="small"),
+    "Day": st.column_config.SelectboxColumn("✏️ Day", options=list(cfg.AVAILABILITY_DAYS), required=True,
+                                            width="small"),
+    "Time": st.column_config.SelectboxColumn("✏️ Time", options=cfg.AVAILABILITY_PERIODS, required=True),
+    "Campus": st.column_config.SelectboxColumn("✏️ Campus", options=campuses),
+    "Discipline": st.column_config.SelectboxColumn("✏️ Program", options=disciplines),
+    "Subject": st.column_config.TextColumn("✏️ Subject / unit"),
+    "DI hrs/wk": st.column_config.NumberColumn(
+        "✏️ DI hrs/wk", min_value=0, step=0.5, width="small",
+        help=f"Blank = one slot, {cfg.CLASS_HOURS:g} h a week, for the block."),
+    "Notes": st.column_config.TextColumn("✏️ Notes", width="medium"),
+}
 
 
 # --------------------------------------------------------------------------
@@ -398,13 +420,14 @@ ADJ_ORDER = ["Staff", "Session", "Block", "Weeks", "Type", "Acting role", "DI re
 # --------------------------------------------------------------------------
 
 
-_tabs = st.tabs([":material/space_dashboard: Dashboard", ":material/school: Teaching",
-                 ":material/trending_up: Higher duties & other duties", ":material/group: Staff",
-                 ":material/event_available: Availability"]
+_tabs = st.tabs([":material/space_dashboard: Dashboard", ":material/calendar_view_week: Timetable",
+                 ":material/person: People", ":material/event_available: Availability",
+                 ":material/school: Other teaching", ":material/trending_up: Higher duties & other duties",
+                 ":material/group: Staff"]
                 + ([":material/flag: Year plan", ":material/calendar_month: Calendar", ":material/history: History"]
                    if show_setup else []))
-tab_dash, tab_teach, tab_adj, tab_staff, tab_avail = _tabs[:5]
-tab_plan, tab_cal, tab_hist = _tabs[5:] if show_setup else (None, None, None)
+tab_dash, tab_tt, tab_person, tab_avail, tab_teach, tab_adj, tab_staff = _tabs[:7]
+tab_plan, tab_cal, tab_hist = _tabs[7:] if show_setup else (None, None, None)
 
 # discipline colours; HDA / other duties and other allocated hours always the same greys
 _PALETTE = ["#4c78a8", "#f58518", "#e45756", "#72b7b2", "#54a24b", "#eeca3b", "#b279a2",
@@ -416,7 +439,7 @@ _OTHER_COLOUR = "#c7c7c7"
 
 # ---------------------------------------------------------------- dashboard
 with tab_dash:
-    summary = rules.summarise_year(staff_df, alloc_df, adj_df, cal_df, yy, as_at, plans_df)
+    summary = rules.summarise_year(staff_df, teach_df, adj_df, cal_df, yy, as_at, plans_df)
     if not summary.empty:
         summary = summary[summary["Staff"].isin(in_view)]
     blocks = rules.calendar_blocks(cal_df, yy)
@@ -432,7 +455,7 @@ with tab_dash:
             st.warning(f"No blocks in the Calendar for 20{yy} and no known dates on file — every hour "
                        "counts as zero until they're entered (sidebar: Show setup tabs).")
 
-        grid, load = rules.year_grid(staff_df, alloc_df, adj_df, cal_df, yy)
+        grid, load = rules.year_grid(staff_df, teach_df, adj_df, cal_df, yy)
         load = {k: v for k, v in load.items() if k[0] in set(summary["Staff"])}
         over = rules.over_limit(load)
 
@@ -657,6 +680,10 @@ with tab_dash:
                                          "change there applies to all of them." if blk else ""))
                 edit_table(ALLOCATIONS, _mine(alloc_df), ALLOC_COLUMNS, ALLOC_ORDER,
                            {**new_defaults, "Discipline": home}, key=f"ed_cell_alloc_{who}_{what}")
+                st.caption("Timetabled classes")
+                edit_table(CLASSES, _mine(class_df), CLASS_COLUMNS, CLASSES.columns,
+                           {**new_defaults, "Block": blk or "1", "Day": "Mon", "Time": cfg.AVAILABILITY_PERIODS[0],
+                            "Discipline": home}, key=f"ed_cell_cls_{who}_{what}")
                 st.caption("Higher duties & other duties")
                 edit_table(ADJUSTMENTS, _mine(adj_df), ADJ_COLUMNS, ADJ_ORDER,
                            {**new_defaults, "Acting role": cfg.NOT_ACTING}, key=f"ed_cell_adj_{who}_{what}")
@@ -753,7 +780,7 @@ with tab_dash:
         # discipline view
         with st.expander("By program", icon=":material/category:"):
             rows = []
-            y_alloc = alloc_df[alloc_df["Session"].isin(year_sessions) & alloc_df["Staff"].isin(shown["Staff"])]
+            y_alloc = teach_df[teach_df["Session"].isin(year_sessions) & teach_df["Staff"].isin(shown["Staff"])]
             for d, g in y_alloc.groupby(y_alloc["Discipline"].replace("", "(none)")):
                 r = {"Program": d, "Staff": g["Staff"].nunique(),
                      "Classes": sum(rules.num(c) for c in g["Classes"])}
@@ -778,14 +805,14 @@ with tab_dash:
             mime="text/csv",
         )
 
-    gaps = rules.calendar_gaps(alloc_df, adj_df, cal_df, yy)
+    gaps = rules.calendar_gaps(teach_df, adj_df, cal_df, yy)
     if gaps:
         st.warning("Teaching or duties in blocks with no teaching weeks in the Calendar "
                    "(counted as zero): " + ", ".join(gaps))
     if blocks and cal_weeks < cfg.ANNUAL_WEEKS - 1e-9:
         st.info(f"The Calendar has only {cal_weeks:g} teaching weeks in 20{yy} — fewer than the "
                 f"{cfg.ANNUAL_WEEKS:g} the target assumes, so some blocks are probably missing.")
-    missing = (rules.orphans(staff_df, alloc_df) + rules.orphans(staff_df, adj_df)
+    missing = (rules.orphans(staff_df, teach_df) + rules.orphans(staff_df, adj_df)
                + rules.orphans(staff_df, plans_df))
     if missing:
         st.warning("Teaching or duties for people not on the Staff list: "
@@ -804,6 +831,7 @@ def _year_rows(df: pd.DataFrame) -> pd.DataFrame:
 # ---------------------------------------------------------------- teaching
 with tab_teach:
     st.caption(
+        "Teaching that isn't on the Timetable — classes on the Timetable count automatically. "
         f"One line per class or subject someone teaches in 20{yy}. Pick the session and block "
         "on each line; block *All* = the same hours every block of that session. Someone "
         "teaching in several programs just has several lines — the dashboard adds them up."
@@ -1152,21 +1180,28 @@ def _availability_pills(resp: pd.DataFrame):
 
 
 with tab_avail:
-    a1, a2, _ = st.columns([1, 1, 2])
+    a1, a3, a2, _ = st.columns([1, 1, 1, 1])
     av_session = a1.selectbox("Session", year_sessions, index=year_sessions.index(new_row_session),
                               key="av_session")
+    av_block = a3.selectbox(
+        "Block", [wavail.ALL] + cfg.SESSION_BLOCKS[av_session.partition(" ")[2]], key="av_block",
+        format_func=lambda b: "Whole session" if b == wavail.ALL else f"Block {b}",
+        help="Availability is entered for the whole session; enter it for one block only where it differs "
+        "(e.g. away for a block). That block then uses it instead.",
+    )
+    av_when = av_session if av_block == wavail.ALL else f"{av_session} block {av_block}"
     av_target = int(a2.number_input(
         "Target staff per slot", min_value=1, max_value=50, step=1, value=cfg.AVAILABILITY_TARGET,
         key="av_target", help="A slot with fewer people available than this is short.",
     ))
 
-    resp, dupes = wavail.responses(avail_df, av_session, staff=in_view)
+    resp, dupes = wavail.responses(avail_df, av_session, staff=in_view, block=av_block)
     cov = wavail.coverage(resp, av_target)
     summ = wavail.summarise(cov, len(resp))
     missing = sorted(in_view - set(resp["Staff"]))
 
     _section(
-        "Coverage", f"How many people can teach each day and time in {av_session}.",
+        "Coverage", f"How many people can teach each day and time in {av_when}.",
         help="When each person can teach in a session (a tick per day and time period, as in the scheduling "
         "team's availability survey) and how well each slot is covered, for planning timetables, cover and "
         "new classes. One row per person per session. Nothing is saved until you press Save.",
@@ -1248,13 +1283,15 @@ with tab_avail:
         who = st.selectbox("Name", sorted(n for n in staff_names if n in in_view), index=None,
                            placeholder="Pick a person", key="av_who")
         if who:
-            rid, _ = wavail.entry(avail_df, who, av_session, set())
-            cur = avail_df.set_index("ID").loc[rid] if rid else None
-            k = f"{who}_{av_session}_{st.session_state['wl_ver']}"
+            rid, _ = wavail.entry(avail_df, who, av_session, set(), block=av_block)
+            # a block with nothing of its own starts from the session's answers
+            start = rid or (wavail.entry(avail_df, who, av_session, set())[0] if av_block != wavail.ALL else None)
+            cur = avail_df.set_index("ID").loc[start] if start else None
+            k = f"{who}_{av_session}_{av_block}_{st.session_state['wl_ver']}"
             with st.form(f"av_form_{k}", border=False):
                 email = st.text_input("Email", value="" if cur is None else cur["Email"],
                                       placeholder="name@westernsydney.edu.au")
-                st.caption(f"Tick every day and time period {who} is available to teach in {av_session}.")
+                st.caption(f"Tick every day and time period {who} is available to teach in {av_when}.")
                 widths = [1.2] + [1] * len(cfg.AVAILABILITY_PERIODS)
                 hdr = st.columns(widths)
                 hdr[0].markdown("**Day**")
@@ -1269,24 +1306,30 @@ with tab_avail:
                         if row[i + 1].checkbox(s_, value=cur is not None and wavail.ticked(cur[s_]),
                                                label_visibility="collapsed"):
                             picked.add(s_)
+                had = [] if cur is None else wavail.campus_list(cur["Campuses"])
+                camps = st.multiselect("Campuses they can teach at", list(dict.fromkeys(campuses + had)),
+                                       default=had, placeholder="Any campus",
+                                       help="Leave empty for any campus.")
                 notes = st.text_input("Notes", value="" if cur is None else cur["Notes"],
                                       placeholder="e.g. not Week 3; prefers online")
-                done = st.form_submit_button("Replace their availability" if cur is not None
+                done = st.form_submit_button("Replace their availability" if rid
                                              else "Add their availability", type="primary")
             if done:
-                rid, values = wavail.entry(avail_df, who, av_session, picked, email.strip(), notes.strip())
+                rid, values = wavail.entry(avail_df, who, av_session, picked, email.strip(), notes.strip(),
+                                           block=av_block, campuses=camps)
                 if rid:
                     _update_rows(AVAILABILITY, {rid: values})
                 else:
                     _add_rows(AVAILABILITY, [{"ID": wstore.new_id(), **values}])
                 _bump()
-                st.toast(f"{who}: {len(picked)} slot(s) for {av_session} — press Save to keep them.")
+                st.toast(f"{who}: {len(picked)} slot(s) for {av_when} — press Save to keep them.")
                 st.rerun()
 
     vis = avail_df[avail_df["Session"].isin([av_session, ""])]
     vis = vis[vis["Staff"].isin(in_view) | (vis["Staff"] == "")].sort_values("Staff")
     with st.expander("Edit availability in a grid", icon=":material/grid_on:", expanded=resp.empty):
-        st.caption("One row per person for the session above; tick their slots. Hover a column for its time.")
+        st.caption("One row per person for the session above (Block All), plus a row for any block that "
+                   "differs. Campuses: separate with ; and leave blank for any. Hover a column for its time.")
         edit_table(
             AVAILABILITY, vis,
             column_config={
@@ -1294,15 +1337,287 @@ with tab_avail:
                 "Email": st.column_config.TextColumn("✏️ Email", width="small"),
                 "Session": st.column_config.SelectboxColumn("✏️ Session", options=year_sessions, required=True,
                                                             width="small"),
+                "Block": st.column_config.SelectboxColumn("✏️ Block", options=cfg.AVAILABILITY_BLOCKS,
+                                                          width="small"),
+                "Campuses": st.column_config.TextColumn("✏️ Campuses", width="small"),
                 **{wavail.slot(d, p): st.column_config.CheckboxColumn(
                     f"{d} {_period_start(p)}", width=92, help=f"{day} {p}")
                    for d, day in cfg.AVAILABILITY_DAYS.items() for p in cfg.AVAILABILITY_PERIODS},
                 "Notes": st.column_config.TextColumn("✏️ Notes", width="medium"),
             },
             order=AVAILABILITY.columns,
-            defaults={"Session": av_session},
+            defaults={"Session": av_session, "Block": av_block},
             key="ed_avail",
         )
+
+
+# ---------------------------------------------------------------- timetable
+def _block_limits(label: str) -> tuple[dict[str, float], dict[str, float | None]]:
+    """({name: hours in the block}, {name: the role's allowance for it}) for
+    every active person, from the year grid (teaching + duties)."""
+    g_all, _ = rules.year_grid(staff_df, teach_df, adj_df, cal_df, yy)
+    hrs = {n: (0.0 if h is None or pd.isna(h) else float(h)) for n, h in zip(g_all["Staff"], g_all[f"{label} h"])}
+    s_, b_ = next((s, b) for s, b, lb in cfg.GRID_BLOCKS if lb == label)
+    weeks = next((c["weeks"] for c in rules.calendar_blocks(cal_df, yy)
+                  if c["Session"] == f"{yy} {s_}" and c["Block"] == b_), 0.0)
+    lim = {}
+    for r in staff_df.to_dict("records"):
+        per_wk = rules.role_limit(r["Role"], rules.fte(r["FTE"]))
+        lim[r["Staff"]] = None if per_wk is None else per_wk * weeks
+    return hrs, lim
+
+
+def _fmt_load(h: float, lim: float | None) -> str:
+    return f"{h:,.0f} h (no limit)" if lim is None else f"{h:,.0f} of {lim:,.0f} h"
+
+
+with tab_tt:
+    yb = wtt.year_blocks(yy)
+    by_lb = {b["Label"]: b for b in yb}
+    # start on the block running at the As at date, else the next one to
+    # start, else Autumn block 1
+    starts = {(c["Session"], c["Block"]): c["start"] for c in rules.calendar_blocks(cal_df, yy) if c["start"] is not None}
+    upcoming = [b["Label"] for b in sorted(yb, key=lambda b: starts.get((b["Session"], b["Block"]), pd.Timestamp.max))
+                if starts.get((b["Session"], b["Block"]), pd.Timestamp.min) >= pd.Timestamp(as_at).normalize()]
+    now_lb = rules.current_block(cal_df, yy, as_at) or (upcoming[0] if upcoming else "AB1")
+    c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
+    tt_lb = c1.segmented_control(
+        "Block", list(by_lb), default=now_lb, key=f"tt_block_{yy}",
+        help=" · ".join(f"{lb} = {b['Name']}" for lb, b in by_lb.items()),
+    ) or now_lb
+    tt_camp = c2.selectbox("Campus", ["All campuses"] + campuses, key="tt_campus")
+    tt_campus = None if tt_camp == "All campuses" else tt_camp
+    tb = by_lb[tt_lb]
+    tt_session, tt_block = tb["Session"], tb["Block"]
+
+    people_names = sorted(n for n in staff_names if n in in_view)
+    tt_resp, _ = wavail.responses(avail_df, tt_session, staff=in_view, block=tt_block)
+    blk_classes = wtt.in_block(class_df, tt_session, tt_block)
+    shown_cls = blk_classes if tt_campus is None else blk_classes[blk_classes["Campus"] == tt_campus]
+    n_open = int((~wtt.assigned(shown_cls)).sum())
+
+    _section(
+        f"{tb['Name']} · {tt_session}",
+        f"{len(shown_cls)} class(es), {n_open} needing a teacher, "
+        + (f"at {tt_campus}." if tt_campus else "across all campuses."),
+        help="Each cell is a day and time slot: how many classes run in it, how many still need a teacher, and "
+        "how many people are free to teach in it — available then (Availability tab), at this campus, and not "
+        f"already teaching in that slot. A class is one slot a week ({cfg.CLASS_HOURS:g} DI hrs/wk for the "
+        "block) unless its row says otherwise; assigned classes count in everyone's workload. "
+        "**Click a slot to see its classes and who can teach them.**",
+    )
+    for x in wtt.clashes(blk_classes):
+        st.warning(f"Double-booked: {x}.", icon=":material/event_busy:")
+    if not people_names:
+        st.info("Nobody matches the filters in the sidebar.")
+    else:
+        sg = wtt.slot_grid(blk_classes, tt_resp, people_names, tt_campus)
+
+        def _slot_text(r) -> str:
+            if not r["Classes"]:
+                return f"{r['Free']} free" if r["Free"] else "—"
+            t = f"{r['Classes']} class" + ("es" if r["Classes"] > 1 else "")
+            if r["Unassigned"]:
+                t += f" · {r['Unassigned']} open"
+            return t + f" · {r['Free']} free"
+
+        days = list(cfg.AVAILABILITY_DAYS)
+        tt_view = pd.DataFrame(
+            [{"Time": p, **{cfg.AVAILABILITY_DAYS[d]: _slot_text(sg[(sg["Day"] == d) & (sg["Period"] == p)].iloc[0])
+                            for d in days}} for p in cfg.AVAILABILITY_PERIODS])
+
+        def _tt_css(df: pd.DataFrame) -> pd.DataFrame:
+            css = pd.DataFrame("", index=df.index, columns=df.columns)
+            for i, p in enumerate(cfg.AVAILABILITY_PERIODS):
+                for d in days:
+                    r = sg[(sg["Day"] == d) & (sg["Period"] == p)].iloc[0]
+                    if r["Unassigned"]:
+                        css.loc[i, cfg.AVAILABILITY_DAYS[d]] = "background-color: rgba(153, 0, 51, 0.16); font-weight: 600"
+                    elif r["Classes"]:
+                        css.loc[i, cfg.AVAILABILITY_DAYS[d]] = "background-color: rgba(84, 162, 75, 0.18)"
+            return css
+
+        ev = st.dataframe(
+            tt_view.style.apply(_tt_css, axis=None), hide_index=True, use_container_width=True,
+            column_config={"Time": st.column_config.TextColumn("Time", pinned=True, width=120)},
+            on_select="rerun", selection_mode="single-cell",
+            key=f"tt_grid_{st.session_state.get('tt_grid_k', 0)}",
+        )
+        _legend(("", [("Needs a teacher (open)", "rgba(153, 0, 51, 0.45)"),
+                      ("All classes staffed", "rgba(84, 162, 75, 0.6)")]))
+        cells = ev.selection.cells if ev else []
+        if cells and cells[0][1] != "Time":
+            row_, col_ = cells[0]
+            day_key = next(d for d, name in cfg.AVAILABILITY_DAYS.items() if name == col_)
+            st.session_state["tt_slot"] = (day_key, cfg.AVAILABILITY_PERIODS[row_])
+        slot_pick = st.session_state.get("tt_slot")
+
+        if not slot_pick:
+            st.caption("Click a slot to see its classes and who can teach them. *Free* = available then, at "
+                       "this campus, and not already teaching in that slot.")
+        else:
+            day_, per_ = slot_pick
+            hrs, lim = _block_limits(tt_lb)
+            people = wtt.slot_people(blk_classes, tt_resp, people_names, day_, per_, tt_campus)
+            people["This block"] = [_fmt_load(hrs.get(n, 0.0), lim.get(n)) for n in people["Staff"]]
+            slot_cls = wtt.in_slot(shown_cls, day_, per_)
+            free = list(people.loc[people["Status"] == wtt.AVAILABLE, "Staff"])
+            with st.container(border=True):
+                h1, h2 = st.columns([5, 1], vertical_alignment="center")
+                h1.markdown(f"#### {cfg.AVAILABILITY_DAYS[day_]} {per_} · {tb['Name']}"
+                            + (f" · {tt_campus}" if tt_campus else ""))
+                if h2.button("Close", icon=":material/close:", use_container_width=True, key="tt_close"):
+                    st.session_state.pop("tt_slot", None)
+                    st.session_state["tt_grid_k"] = st.session_state.get("tt_grid_k", 0) + 1
+                    st.rerun()
+
+                left, right = st.columns([1, 1], gap="large")
+                with left:
+                    st.markdown("**Classes in this slot**")
+                    if slot_cls.empty:
+                        st.caption("No classes yet.")
+                    # quick assign: an open class + someone free
+                    open_cls = slot_cls[~wtt.assigned(slot_cls)]
+                    if not open_cls.empty:
+                        with st.form(f"tt_assign_{tt_lb}_{day_}_{per_}_{tt_camp}", border=False):
+                            fa, fb = st.columns(2)
+                            cls_id = fa.selectbox(
+                                "Class needing a teacher", list(open_cls["ID"]),
+                                format_func=lambda i: " · ".join(
+                                    x for x in (open_cls.set_index("ID").at[i, "Subject"] or "(no subject)",
+                                                open_cls.set_index("ID").at[i, "Campus"]) if x))
+                            order = free + [n for n in people["Staff"] if n not in free]
+                            status_of = dict(zip(people["Staff"], people["Status"]))
+                            teacher = fb.selectbox(
+                                "Teacher", order, index=0 if free else None, placeholder="Pick a teacher",
+                                format_func=lambda n: n if status_of.get(n) == wtt.AVAILABLE
+                                else f"{n} ({status_of.get(n, '').lower()})")
+                            if st.form_submit_button("Assign", icon=":material/person_add:", type="primary") \
+                                    and teacher:
+                                _update_rows(CLASSES, {cls_id: {"Staff": teacher}})
+                                _bump()
+                                st.toast(f"{teacher} assigned — press Save to keep it.")
+                                st.rerun()
+                    with st.expander("Add a class to this slot", icon=":material/add:", expanded=slot_cls.empty):
+                        with st.form(f"tt_add_{tt_lb}_{day_}_{per_}_{tt_camp}", border=False):
+                            fa, fb = st.columns(2)
+                            subj = fa.text_input("Subject / unit")
+                            prog = fb.selectbox("Program", disciplines, index=None, placeholder="Pick a program")
+                            fc, fd = st.columns(2)
+                            camp = tt_campus or fc.selectbox("Campus", campuses, index=None, placeholder="Pick a campus")
+                            if tt_campus:
+                                fc.text_input("Campus", tt_campus, disabled=True)
+                            t_new = fd.selectbox("Teacher (optional)", [""] + free + [n for n in people["Staff"]
+                                                                                    if n not in free],
+                                                 format_func=lambda n: n or "Needs a teacher")
+                            if st.form_submit_button("Add class", icon=":material/add:", type="primary"):
+                                _add_rows(CLASSES, [{"ID": wstore.new_id(), "Staff": t_new, "Session": tt_session,
+                                                     "Block": tt_block, "Day": day_, "Time": per_,
+                                                     "Campus": camp or "", "Discipline": prog or "",
+                                                     "Subject": subj.strip(), "DI hrs/wk": "", "Notes": ""}])
+                                st.toast("Class added — press Save to keep it.")
+                                st.rerun()
+                    if not slot_cls.empty:
+                        st.caption("Change or remove classes here:")
+                        edit_table(CLASSES, slot_cls, CLASS_COLUMNS,
+                                   ["Staff", "Subject", "Campus", "Discipline", "DI hrs/wk", "Notes"],
+                                   {"Session": tt_session, "Block": tt_block, "Day": day_, "Time": per_,
+                                    "Campus": tt_campus or ""},
+                                   key=f"ed_tt_{tt_lb}_{day_}_{per_}_{tt_camp}")
+                with right:
+                    st.markdown(f"**Who can teach** · {len(free)} free")
+                    st.dataframe(
+                        people[["Staff", "Status", "This block", "Teaching"]], hide_index=True,
+                        use_container_width=True, height=min(38 + 35 * len(people), 460),
+                        column_config={
+                            "Staff": st.column_config.TextColumn("Name"),
+                            "This block": st.column_config.TextColumn(
+                                "This block", help="Their hours in this block (teaching + duties) against their "
+                                "role's limit × FTE × the block's weeks."),
+                            "Teaching": st.column_config.TextColumn("Already teaching here"),
+                        },
+                    )
+
+
+# ---------------------------------------------------------------- people
+with tab_person:
+    pp_names = sorted(n for n in staff_names if n in in_view)
+    pp_who = st.selectbox("Person", pp_names, index=None, placeholder="Pick a person", key="pp_who",
+                          label_visibility="collapsed")
+    if not pp_who:
+        st.info("Pick someone to see their year: blocks, classes, duties and availability, all in one place.",
+                icon=":material/person_search:")
+    else:
+        srow = staff_df[staff_df["Staff"] == pp_who].iloc[0]
+        pp_sum = rules.summarise_year(staff_df[staff_df["Staff"] == pp_who], teach_df, adj_df, cal_df, yy, as_at,
+                                      plans_df)
+        prow = pp_sum.iloc[0] if not pp_sum.empty else None
+        facts = " · ".join(x for x in (srow["Role"], f"FTE {srow['FTE']}" if srow["FTE"] else "",
+                                       srow["Home discipline"], f"Supervisor: {srow['Supervisor']}"
+                                       if srow["Supervisor"] else "") if x)
+        st.html(f'<div class="wl-title" style="font-size:1.5rem">{pp_who}</div><div class="wl-sub">{facts}</div>')
+        if prow is not None:
+            m = st.columns(5)
+            num = lambda v, f=",.0f": "—" if v is None or pd.isna(v) else format(v, f)  # noqa: E731
+            m[0].metric("Target", num(prow["Target"]), border=True)
+            m[1].metric("Projected", num(prow["Total"]), border=True)
+            m[2].metric("± Target", num(prow["Variance"], "+,.0f"), border=True)
+            m[3].metric("Year", _plain(prow["Status"]), border=True)
+            m[4].metric(f"Now ({as_at:%d/%m})", _plain(prow["Now"]), border=True)
+
+        pb = rules.person_blocks(srow.to_dict(), teach_df, adj_df, cal_df, yy)
+        strip = pd.DataFrame([{"Block": lb, "Name": cfg.BLOCK_NAMES[lb],
+                               "Hours": pb[lb]["hours"] if lb in pb else 0.0,
+                               "Band": rules.block_band(pb[lb]["load"]) if lb in pb else "Empty",
+                               "What": pb[lb]["what"] if lb in pb else ""} for lb in rules.grid_labels()])
+        _section("Blocks", f"Hours in each block of 20{yy}, coloured by how full it is.")
+        st.altair_chart(
+            alt.Chart(strip).mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4).encode(
+                x=alt.X("Block:N", sort=rules.grid_labels(), title=None, axis=alt.Axis(labelAngle=0)),
+                y=alt.Y("Hours:Q", title="Hours"),
+                color=alt.Color("Band:N", title=None, legend=alt.Legend(orient="bottom", direction="horizontal"),
+                                scale=alt.Scale(domain=list(cfg.BAND_COLOURS) + ["Empty"],
+                                                range=list(cfg.BAND_COLOURS.values()) + ["#cccccc"])),
+                tooltip=["Name", alt.Tooltip("Hours:Q", format=",.0f"), "Band", "What"],
+            ).properties(height=200),
+            use_container_width=True,
+        )
+
+        _section("Classes", f"Their timetabled classes in 20{yy}. Assigned classes count as teaching.")
+        mine_cls = class_df[(class_df["Staff"] == pp_who) & class_df["Session"].isin(year_sessions)]
+        mine_cls = mine_cls.assign(_s=mine_cls["Session"].map(rules.session_sort_key),
+                                   _d=mine_cls["Day"].map({d: i for i, d in enumerate(cfg.AVAILABILITY_DAYS)}),
+                                   _t=mine_cls["Time"].map({p: i for i, p in enumerate(cfg.AVAILABILITY_PERIODS)})
+                                   ).sort_values(["_s", "Block", "_d", "_t"]).drop(columns=["_s", "_d", "_t"])
+        edit_table(CLASSES, mine_cls, CLASS_COLUMNS, CLASSES.columns,
+                   {"Staff": pp_who, "Session": new_row_session, "Block": "1", "Day": "Mon",
+                    "Time": cfg.AVAILABILITY_PERIODS[0], "Discipline": srow["Home discipline"]},
+                   key=f"ed_pp_cls_{pp_who}")
+
+        _section("Other teaching and duties", "Teaching that isn't on the Timetable, higher duties and other duties.")
+        mine_alloc = alloc_df[(alloc_df["Staff"] == pp_who) & alloc_df["Session"].isin(year_sessions)]
+        st.caption("Other teaching")
+        edit_table(ALLOCATIONS, mine_alloc, ALLOC_COLUMNS, ALLOC_ORDER,
+                   {"Staff": pp_who, "Session": new_row_session, "Block": cfg.ALL_BLOCKS,
+                    "Discipline": srow["Home discipline"]}, key=f"ed_pp_alloc_{pp_who}")
+        mine_adj = adj_df[(adj_df["Staff"] == pp_who) & adj_df["Session"].isin(year_sessions)]
+        st.caption("Higher duties & other duties")
+        edit_table(ADJUSTMENTS, mine_adj, ADJ_COLUMNS, ADJ_ORDER,
+                   {"Staff": pp_who, "Session": new_row_session, "Block": cfg.ALL_BLOCKS,
+                    "Acting role": cfg.NOT_ACTING}, key=f"ed_pp_adj_{pp_who}")
+
+        _section("Availability", "When they can teach, per session. Change it on the Availability tab.")
+        shown_any = False
+        for ses in year_sessions:
+            r_, _ = wavail.responses(avail_df, ses, staff={pp_who})
+            if r_.empty:
+                continue
+            shown_any = True
+            camps = wavail.campus_list(r_.iloc[0]["Campuses"])
+            st.markdown(f"**{ses}** · " + (", ".join(camps) if camps else "any campus"))
+            st.altair_chart(_availability_pills(r_), use_container_width=False)
+        if not shown_any:
+            st.caption(f"No availability entered for 20{yy} yet.")
 
 
 # ---------------------------------------------------------------- history

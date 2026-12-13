@@ -22,6 +22,7 @@ Axes* (Koh & Roffey, Sept 2026).
 | `workload_export.py` — the year grid as an Excel workbook | done |
 | `workload_upload.py` — bulk staff / teaching upload from Excel | done |
 | `workload_availability.py` — teaching availability and slot coverage | done |
+| `workload_timetable.py` — classes in block × day × time slots, who's free to teach them | done |
 | `pages/2_Workload_Management.py` — supervisor dashboard and editors | live |
 
 167 tests passing. Google Sheet setup: see `SETUP_GOOGLE_SHEET.md`, then
@@ -86,9 +87,25 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   target. All in `workload_config.ROLES`.
 - **Calendar** — each block of the year: start date and teaching weeks.
   Hours = DI hrs/wk × these weeks; "to date" counts the weeks passed.
-- **Teaching** — one line per class/subject: person, session (dropdown),
-  block (1–4 or All), discipline, DI hours/week. Someone teaching across
-  disciplines just has several lines; the dashboard adds them up.
+- **Timetable** — the main place teaching is entered. Pick a block (SU2,
+  AB1–4, SB1–4, SU1 — it opens on the current or next block) and a campus;
+  a Mon–Fri × time-slot grid shows each slot's classes, how many need a
+  teacher (crimson) and how many people are **free**: available then
+  (Availability), at that campus, and not already teaching in that slot.
+  Click a slot for its classes, an *Assign* form (free people first) and
+  *Add a class*, and everyone's status with their hours in the block
+  against their limit. Several classes can share a slot; one person in two
+  classes in the same slot is flagged as double-booked. A class is one slot
+  a week, `workload_config.CLASS_HOURS` (3) DI hrs/wk for its block, unless
+  its row says otherwise; assigned classes count in the workload
+  everywhere. Campuses are `workload_config.CAMPUSES` (placeholders — rename
+  there).
+- **People** — one person's profile: role, FTE, target and pace, hours per
+  block, their classes, other teaching and duties (all editable) and their
+  availability pills.
+- **Other teaching** — teaching that isn't on the Timetable: one line per
+  class/subject: person, session (dropdown), block (1–4 or All),
+  discipline, DI hours/week. Added to the timetabled classes.
 - **Higher duties & other duties** — acting in a more senior role turns the
   DI hours that role doesn't teach into HDA hours (Teacher → Subject
   Coordinator 16 → 10 = 6 h/wk; Subject → Program Coordinator 10 → 6; Program
@@ -140,10 +157,14 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   crimson where they're available, with a search box. The whole tab is in
   WSU crimson: solid = available / covered. Enter it one person at a time (a
   form like the survey's, which replaces their row) or tick it in the grid. One row per person per session; if there are two,
-  coverage counts the last and says so. Respects the sidebar filters.
+  coverage counts the last and says so. Pick a **Block** to enter only
+  where one block differs (e.g. away in AB3): that row replaces the
+  session's for that block. **Campuses** each person teaches at (blank =
+  any) decide who counts as free on the Timetable. Respects the sidebar
+  filters.
 
-**Memory.** Seven tabs, created on first save: `wl_staff`, `wl_allocations`,
-`wl_adjustments`, `wl_calendar`, `wl_year_plans`, `wl_availability`, and `wl_log` (append-only: who changed which field, from
+**Memory.** Eight tabs, created on first save: `wl_staff`, `wl_allocations`,
+`wl_adjustments`, `wl_calendar`, `wl_year_plans`, `wl_availability`, `wl_classes`, and `wl_log` (append-only: who changed which field, from
 what, to what, when; removed rows keep their contents). They live in their
 own Sheet (`workload_store.DEFAULT_SHEET_ID`), which must be shared with the
 service account as an Editor; `[workload] sheet_id` in secrets overrides it.
