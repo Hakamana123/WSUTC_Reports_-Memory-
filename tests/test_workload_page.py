@@ -64,3 +64,21 @@ def test_a_program_coordinator_adds_shares_and_takes_off_subjects(monkeypatch):
     next(b for b in at.button if b.label == "Take off Arts").click().run()
     assert not at.exception, [e.message for e in at.exception]
     assert subjects()["SPRT1010"] == "Business"
+
+
+def test_suggested_sessionals_can_be_added_to_a_subjects_pool(monkeypatch):
+    monkeypatch.setenv("WL_HARNESS_DATA", "subjects")
+    at = AppTest.from_file(HARNESS, default_timeout=60)
+    at.run()
+    subject = next(s for s in at.selectbox if s.label == "Subject")
+    subject.set_value("SPRT1010").run()                     # a Business elective
+    next(t for t in at.text_input if t.label == "Skills for SPRT1010").input("Sport; Community")
+    next(b for b in at.button if b.label == "Save skills").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    df = at.session_state["wl_data"]["wl_subjects"]
+    assert df.loc[df["Code"] == "SPRT1010", "Skills"].iloc[0] == "Sport; Community"
+    # Cas Ng (skills Sport) and Bo Li (home program Business) are suggested; neither is in the pool
+    import workload_subjects as wsub
+    sug = wsub.suggestions(at.session_state["wl_data"]["wl_staff"], df[df["Code"] == "SPRT1010"].iloc[0].to_dict())
+    assert list(sug["Staff"]) == ["Cas Ng", "Bo Li"]
+    assert any(b.label.startswith("Add as Approved") for b in at.button)

@@ -43,6 +43,8 @@ STAFF_COLS = {
     "Home program": ("Home discipline", ["home"]),
     "Active": ("Active", ["active"]),
     "Notes": ("Notes", ["note"]),
+    "Campuses": ("Campuses", ["campus"]),        # where they can teach, ; between; blank = any
+    "Skills": ("Skills", ["skill"]),             # e.g. Marketing; Statistics — to suggest them for subjects
 }
 TEACHING_COLS = {
     "Name": ("Staff", ["name", "staff"]),
@@ -90,8 +92,8 @@ def template_xlsx(programs: list[str], sessions: list[str]) -> bytes:
         for j, c in enumerate(cols, 1):
             cell = ws.cell(row=1, column=j, value=c)
             cell.font, cell.fill = Font(bold=True), PatternFill("solid", fgColor="EDEDED")
-            ws.column_dimensions[get_column_letter(j)].width = 28 if c in ("Name", "Program", "Home program",
-                                                                          "Subject", "Notes", "Role") else 13
+            ws.column_dimensions[get_column_letter(j)].width = 28 if c in ("Name", "Program", "Home program", "Campuses",
+                                                                          "Skills", "Subject", "Notes", "Role") else 13
             if c in dropdowns:
                 dv = DataValidation(type="list", formula1=f"={refs[dropdowns[c]]}", allow_blank=True)
                 dv.add(f"{get_column_letter(j)}2:{get_column_letter(j)}1000")
@@ -104,7 +106,8 @@ def template_xlsx(programs: list[str], sessions: list[str]) -> bytes:
     prog = programs[0] if programs else ""
     sheet(STAFF_SHEET, list(STAFF_COLS),
           {"Role": "Role", "Home program": "Program", "Active": "Active"},
-          ["Example, Pat (delete this row)", "12345678", cfg.DEFAULT_ROLE, 1, "Supervisor name", prog, YES, ""])
+          ["Example, Pat (delete this row)", "12345678", cfg.DEFAULT_ROLE, 1, "Supervisor name", prog, YES, "",
+           "; ".join(cfg.CAMPUSES[:2]), "Marketing; Statistics"])
     sheet(TEACHING_SHEET, list(TEACHING_COLS),
           {"Session": "Session", "Block": "Block", "Program": "Program"},
           ["Example, Pat (delete this row)", first, cfg.ALL_BLOCKS, prog, "ABCD1001", 1, 4, ""])

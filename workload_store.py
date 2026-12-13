@@ -54,7 +54,8 @@ AUDIT_COLUMNS = ["last_saved_by", "last_saved_at"]
 
 STAFF = Table(
     "wl_staff",
-    ["Staff", "Employee No", "Role", "FTE", "Supervisor", "Home discipline", "Active", "Notes"],
+    ["Staff", "Employee No", "Role", "FTE", "Supervisor", "Home discipline", "Campuses", "Skills", "Active",
+     "Notes"],
     ("Staff",),
 )
 ALLOCATIONS = Table(
@@ -88,7 +89,7 @@ CLASSES = Table(
     ["Staff", "Session", "Block", "Day", "Time", "Campus", "Discipline", "Subject", "DI hrs/wk", "Notes"],
     ("Subject", "Session", "Block", "Day", "Time"),
 )
-SUBJECTS = Table("wl_subjects", ["Code", "Subject", "Programs", "Type", "Active", "Notes"], ("Code",))
+SUBJECTS = Table("wl_subjects", ["Code", "Subject", "Programs", "Skills", "Type", "Active", "Notes"], ("Code",))
 POOL = Table("wl_subject_staff", ["Staff", "Code", "Status", "Notes"], ("Staff", "Code"))
 TABLES = {t.name: t for t in (STAFF, ALLOCATIONS, ADJUSTMENTS, CALENDAR, PLANS, AVAILABILITY, CLASSES,
                               SUBJECTS, POOL)}

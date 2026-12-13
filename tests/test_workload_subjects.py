@@ -133,3 +133,38 @@ def test_a_program_name_with_a_comma_stays_whole():
     assert ws.programs_of("Business, Arts") == ["Business", "Arts"]
     assert ws.with_program("Business", "Culture, Society and Justice") == "Business; Culture, Society and Justice"
     assert ws.in_program("Business; Culture, Society and Justice", "Culture, Society and Justice")
+
+
+def test_skills_of_reads_tags_once():
+    assert ws.skills_of("Marketing; statistics, marketing ;") == ["Marketing", "statistics"]
+    assert ws.skills_of("") == []
+
+
+def test_suggestions_match_skills_and_home_program():
+    staff = pd.DataFrame([
+        {"Staff": "Cas Ng", "Role": "Teacher (Casual)", "Home discipline": "Arts", "Campuses": "Parramatta",
+         "Skills": "Digital marketing; Statistics", "Active": "TRUE"},
+        {"Staff": "Bo Li", "Role": "Teacher (Casual)", "Home discipline": "Business", "Campuses": "",
+         "Skills": "", "Active": "TRUE"},
+        {"Staff": "Al Wu", "Role": "Teacher (Casual)", "Home discipline": "Business", "Campuses": "",
+         "Skills": "Marketing", "Active": "TRUE"},
+        {"Staff": "Ana Lee", "Role": "Teacher (Ongoing)", "Home discipline": "Business", "Campuses": "",
+         "Skills": "Marketing", "Active": "TRUE"},
+        {"Staff": "Gone", "Role": "Teacher (Casual)", "Home discipline": "Business", "Campuses": "",
+         "Skills": "Marketing", "Active": "FALSE"},
+        {"Staff": "Ed Po", "Role": "Teacher (Casual)", "Home discipline": "Science", "Campuses": "",
+         "Skills": "Chemistry", "Active": "TRUE"},
+    ])
+    subject = {"Code": "BUSM1045", "Programs": "Business; Arts", "Skills": "Marketing"}
+    s = ws.suggestions(staff, subject, already={"Al Wu"})
+    assert list(s["Staff"]) == ["Cas Ng", "Bo Li"]           # skill match (2) beats home program (1)
+    assert s.iloc[0]["Skills that match"] == "Digital marketing"
+    assert "Ana Lee" in set(ws.suggestions(staff, subject, casual_only=False)["Staff"])
+    assert ws.suggestions(staff.iloc[0:0], subject).empty
+
+
+def test_profile_campuses_fill_blank_availability():
+    import workload_availability as av
+    resp = pd.DataFrame({"Staff": ["Ana", "Ben", "Cy"], "Campuses": ["Liverpool", "", ""]})
+    staff = pd.DataFrame({"Staff": ["Ana", "Ben", "Cy"], "Campuses": ["Parramatta", "Kingswood; Bankstown", ""]})
+    assert list(av.with_profile_campuses(resp, staff)["Campuses"]) == ["Liverpool", "Kingswood; Bankstown", ""]

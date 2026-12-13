@@ -1328,10 +1328,19 @@ with tab_staff:
             "FTE": st.column_config.NumberColumn("✏️ FTE", min_value=0.1, max_value=1.0, step=0.1, width="small"),
             "Supervisor": st.column_config.TextColumn("✏️ Supervisor"),
             "Home discipline": st.column_config.SelectboxColumn("✏️ Home program", options=disciplines),
+            "Campuses": st.column_config.TextColumn(
+                "✏️ Campuses", width="medium",
+                help="Where they can teach, with ; between — " + ", ".join(cfg.CAMPUSES) + ". Blank = any. A "
+                "session's availability can name different ones."),
+            "Skills": st.column_config.TextColumn(
+                "✏️ Skills", width="medium",
+                help="Short tags with ; between, e.g. Marketing; Statistics. Sessionals whose skills match a "
+                "subject's are suggested for it on the Subjects tab."),
             "Active": st.column_config.CheckboxColumn("✏️ Active", width="small"),
             "Notes": st.column_config.TextColumn("✏️ Notes", width="medium"),
         },
-        order=["Staff", "Employee No", "Role", "FTE", "Supervisor", "Home discipline", "Active", "Notes"],
+        order=["Staff", "Employee No", "Role", "FTE", "Supervisor", "Home discipline", "Campuses", "Skills",
+               "Active", "Notes"],
         defaults={"Role": cfg.DEFAULT_ROLE, "FTE": "1", "Active": "TRUE",
                   "Supervisor": sup_filter[0] if len(sup_filter) == 1 else ""},
         key="ed_staff",
@@ -1542,9 +1551,13 @@ with tab_avail:
                                                label_visibility="collapsed"):
                             picked.add(s_)
                 had = [] if cur is None else wavail.campus_list(cur["Campuses"])
-                camps = st.multiselect("Campuses they can teach at", list(dict.fromkeys(campuses + had)),
-                                       default=had, placeholder="Any campus",
-                                       help="Leave empty for any campus.")
+                prof_c = staff_df.loc[staff_df["Staff"] == who, "Campuses"]
+                prof_c = wavail.campus_list(prof_c.iloc[0]) if len(prof_c) else []
+                camps = st.multiselect(
+                    "Campuses this session", list(dict.fromkeys(campuses + had)), default=had,
+                    placeholder=("Their profile's: " + ", ".join(prof_c)) if prof_c else "Any campus",
+                    help="Leave empty to use the campuses on their profile (Staff or People tab), or any campus "
+                    "if it names none. Pick some only if this session is different.")
                 notes = st.text_input("Notes", value="" if cur is None else cur["Notes"],
                                       placeholder="e.g. not Week 3; prefers online")
                 done = st.form_submit_button("Replace their availability" if rid
@@ -1602,6 +1615,7 @@ with tab_tt:
 
     people_names = sorted(n for n in staff_names if n in in_view)
     tt_resp, _ = wavail.responses(avail_df, tt_session, staff=in_view, block=tt_block)
+    tt_resp = wavail.with_profile_campuses(tt_resp, staff_df)
     blk_classes = wtt.in_block(class_df, tt_session, tt_block)
     shown_cls = blk_classes if tt_campus is None else blk_classes[blk_classes["Campus"] == tt_campus]
     n_open = int((~wtt.assigned(shown_cls)).sum())
@@ -1794,7 +1808,10 @@ with tab_person:
         prow = pp_sum.iloc[0] if not pp_sum.empty else None
         facts = " · ".join(x for x in (srow["Role"], f"FTE {srow['FTE']}" if srow["FTE"] else "",
                                        srow["Home discipline"], f"Supervisor: {srow['Supervisor']}"
-                                       if srow["Supervisor"] else "") if x)
+                                       if srow["Supervisor"] else "",
+                                       ", ".join(wavail.campus_list(srow["Campuses"])),
+                                       "Skills: " + ", ".join(wsub.skills_of(srow["Skills"]))
+                                       if str(srow["Skills"]).strip() else "") if x)
         st.html(f'<div class="wl-title" style="font-size:1.5rem">{pp_who}</div><div class="wl-sub">{facts}</div>')
         if prow is not None:
             m = st.columns(5)
@@ -1846,6 +1863,23 @@ with tab_person:
                    {"Staff": pp_who, "Session": new_row_session, "Block": cfg.ALL_BLOCKS,
                     "Acting role": cfg.NOT_ACTING}, key=f"ed_pp_adj_{pp_who}")
 
+        _section("Profile", "Where they can teach and what they're good at. Campuses decide where they count as "
+                 "free on the Timetable; skills suggest them for matching subjects.")
+        with st.form(f"pp_profile_{pp_who}_{st.session_state['wl_ver']}", border=False):
+            f1, f2 = st.columns(2)
+            had_c = wavail.campus_list(srow["Campuses"])
+            p_camps = f1.multiselect("Campuses", list(dict.fromkeys(campuses + had_c)), default=had_c,
+                                     placeholder="Any campus", help="Leave empty for any campus.")
+            p_skills = f2.text_input("Skills", value=srow["Skills"], placeholder="e.g. Marketing; Statistics",
+                                     help="Short tags with ; between.")
+            if st.form_submit_button("Update their profile", icon=":material/badge:"):
+                new_vals = {"Campuses": "; ".join(p_camps), "Skills": "; ".join(wsub.skills_of(p_skills))}
+                if any(new_vals[c] != str(srow[c]) for c in new_vals):
+                    _update_rows(STAFF, {srow["ID"]: new_vals})
+                    _bump()
+                    st.toast(f"{pp_who}'s profile updated — press Save to keep it.")
+                st.rerun()
+
         _section("Subjects they can teach", "The teaching pool: what the Timetable and Subjects tab use to "
                  "find who can teach a subject.")
         mine = wsub.person_codes(pool_df, pp_who)
@@ -1868,6 +1902,7 @@ with tab_person:
         shown_any = False
         for ses in year_sessions:
             r_, _ = wavail.responses(avail_df, ses, staff={pp_who})
+            r_ = wavail.with_profile_campuses(r_, staff_df)
             if r_.empty:
                 continue
             shown_any = True
@@ -1899,6 +1934,7 @@ with tab_subj:
             lb_s = focus_lb
             b_s = next(b for b in yb_s if b["Label"] == lb_s)
             resp_s, _ = wavail.responses(avail_df, b_s["Session"], block=b_s["Block"])
+            resp_s = wavail.with_profile_campuses(resp_s, staff_df)
             resp_s = resp_s.set_index("Staff")
             busy_s = wtt.in_block(class_df, b_s["Session"], b_s["Block"])
             busy_s = busy_s[wtt.assigned(busy_s)]
@@ -1913,8 +1949,9 @@ with tab_subj:
                 rows.append({
                     "Staff": n, "Can teach it": quals[n],
                     "Role": staff_df.loc[staff_df["Staff"] == n, "Role"].iloc[0],
-                    "Campuses": ", ".join(wavail.campus_list(resp_s.at[n, "Campuses"])) or "Any"
-                    if n in resp_s.index else "",
+                    "Campuses": ", ".join(wavail.campus_list(
+                        resp_s.at[n, "Campuses"] if n in resp_s.index
+                        else staff_df.loc[staff_df["Staff"] == n, "Campuses"].iloc[0])) or "Any",
                     "Free slots": None if n not in resp_s.index else len(set(slots) - taken),
                     "Classes": len(taken),
                     "This block": _fmt_load(hrs_s.get(n, 0.0), lim_s.get(n)),
@@ -1961,12 +1998,70 @@ with tab_subj:
                     st.toast(f"{sp_code}: {n_ch} change(s) — press Save to keep them.")
                     st.rerun()
 
+            # ---- suggested people: skills and home program that match the subject
+            s_row = subj_df[subj_df["Code"].map(wsub.norm_code) == sp_code]
+            s_row = s_row.iloc[0] if len(s_row) else None
+            st.markdown("**Suggested " + ("sessionals" if sp_cas else "people") + "**")
+            st.caption("Not in the pool yet, but their skills match this subject's, or their home program is one "
+                       "it's in. Tick the ones you want and add them.")
+            if s_row is not None:
+                with st.form(f"sp_skills_{sp_code}_{st.session_state['wl_ver']}", border=False):
+                    k1, k2 = st.columns([3, 1], vertical_alignment="bottom")
+                    s_sk = k1.text_input(f"Skills for {sp_code}", value=s_row["Skills"],
+                                         placeholder="e.g. Marketing; Consumer behaviour",
+                                         help="Short tags with ; between. People whose Skills match are suggested; "
+                                         "Marketing also matches Digital marketing.")
+                    if k2.form_submit_button("Save skills", icon=":material/sell:"):
+                        new_sk = "; ".join(wsub.skills_of(s_sk))
+                        if new_sk != str(s_row["Skills"]):
+                            _update_rows(SUBJECTS, {s_row["ID"]: {"Skills": new_sk}})
+                            _bump()
+                            st.toast(f"{sp_code} skills updated — press Save to keep them.")
+                        st.rerun()
+                sug = wsub.suggestions(staff_df, s_row.to_dict(), already=set(quals) | set(sum(cur.values(), [])),
+                                       casual_only=sp_cas)
+                if sug.empty:
+                    st.caption("Nobody matches yet. Give this subject some skills above, and people theirs on the "
+                               "Staff or People tab.")
+                else:
+                    sug = sug.assign(**{
+                        "Campuses": sug["Campuses"].map(lambda c: ", ".join(wavail.campus_list(c)) or "Any"),
+                        "Free slots": [None if n not in resp_s.index else int(resp_s.at[n, "Slots"]) for n in sug["Staff"]],
+                    })
+                    sug["Free slots"] = sug["Free slots"].astype("Int64")
+                    sug_key = f"sp_sug_{sp_code}_{st.session_state['wl_ver']}"
+                    ev_s = st.dataframe(
+                        sug.drop(columns="Score"), hide_index=True, use_container_width=True,
+                        on_select="rerun", selection_mode="multi-row", key=sug_key,
+                        column_config={
+                            "Staff": st.column_config.TextColumn("Name", pinned=True),
+                            "Free slots": st.column_config.NumberColumn(
+                                "Available slots", help=f"Day × time slots they're available in {lb_s}. Blank = "
+                                "no availability entered."),
+                        },
+                    )
+                    chosen = [sug.iloc[i]["Staff"] for i in (ev_s.selection.rows if ev_s else [])]
+                    b1, b2, _ = st.columns([1, 1, 2])
+                    for col, status in ((b1, wsub.APPROVED), (b2, wsub.INTERESTED)):
+                        if col.button(f"Add as {status}" + (f" ({len(chosen)})" if chosen else ""),
+                                      disabled=not chosen, key=f"sp_sug_{status}_{sp_code}",
+                                      icon=":material/person_add:", use_container_width=True):
+                            ap2 = cur[wsub.APPROVED] + (chosen if status == wsub.APPROVED else [])
+                            it2 = cur[wsub.INTERESTED] + (chosen if status == wsub.INTERESTED else [])
+                            n_ch = _set_pool(wsub.want_from(ap2, it2, code=sp_code),
+                                             lambda r: wsub.norm_code(r["Code"]) == sp_code)
+                            st.toast(f"{sp_code}: {len(chosen)} added as {status} — press Save to keep them.")
+                            st.rerun()
+
     sl_prog = disc_filter[0] if len(disc_filter) == 1 else None
     sl_cfg = {
         "Code": st.column_config.TextColumn("✏️ Code", required=True, width=110, pinned=True),
         "Subject": st.column_config.TextColumn("✏️ Subject", width="large"),
         "Programs": st.column_config.TextColumn("✏️ Programs", width="medium",
                                                 help="Separate with ; — or All diplomas."),
+        "Skills": st.column_config.TextColumn("✏️ Skills", width="medium",
+                                              help="Short tags with ; between, e.g. Marketing — to suggest people "
+                                              "whose skills match."),
         "Type": st.column_config.SelectboxColumn("✏️ Type", options=wsub.TYPES, width="small"),
         "Active": st.column_config.CheckboxColumn("✏️ Active", width="small"),
         "Notes": st.column_config.TextColumn("✏️ Notes", width="large"),

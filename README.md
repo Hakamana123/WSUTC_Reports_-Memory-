@@ -86,8 +86,10 @@ and **History** are setup tabs, hidden until *Show setup tabs* is switched on
 in the sidebar; their data counts either way, and a year with nothing in the
 Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
 
-- **Staff** — name, role, FTE, supervisor, home discipline; one row per
-  person. **Upload staff and teaching from Excel** (`workload_upload.py`): a
+- **Staff** — name, role, FTE, supervisor, home discipline, and the
+  profile: **Campuses** they can teach at (`;` between, blank = any) and
+  **Skills** (short tags, e.g. `Marketing; Statistics`); one row per
+  person. The profile can also be set on their People tab. **Upload staff and teaching from Excel** (`workload_upload.py`): a
   template with Staff and Teaching sheets and dropdowns; uploads are checked
   and previewed, matched by Employee No then name, blank cells keep what's on
   file, and a repeated teaching line updates rather than duplicates. Role sets the DI hrs/wk: Teacher (Ongoing) 16, Subject Coordinator
@@ -114,7 +116,12 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   timetabled class or teaching line whose subject starts with the code) —
   with their campuses, free slots and hours for a chosen block, and their
   availability pills; *Sessionals only* (Teacher (Casual)) is on by
-  default. **Subject list**: code, name, programs (`;`-separated, or *All
+  default. **Suggested sessionals** (or people) under it: active staff not in
+  the pool whose Skills match the subject's (one tag inside another counts,
+  so Marketing ~ Digital marketing) or whose home program is one it's in,
+  best match first, with their campuses and available slots; tick and *Add
+  as Approved / Interested*. The subject's skills are set right there or in
+  the Subject list. **Subject list**: code, name, programs (`;`-separated, or *All
   diplomas*), type, active. *Add The College's published electives* fills
   in the 25 electives from The College's Elective Subjects Guide
   (`workload_subjects.SEED`); core subjects aren't published, so each
@@ -195,8 +202,9 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   form like the survey's, which replaces their row) or tick it in the grid. One row per person per session; if there are two,
   coverage counts the last and says so. With a single block showing, answers
   are entered for that block only, where it differs (e.g. away in AB3): that
-  row replaces the session's for that block. **Campuses** each person teaches at (blank =
-  any) decide who counts as free on the Timetable. Respects the filter bar.
+  row replaces the session's for that block. **Campuses** for a session (blank = the
+  profile's on the Staff tab, else any) decide who counts as free on the
+  Timetable. Respects the filter bar.
 
 **Memory.** Ten tabs, created on first save: `wl_staff`, `wl_allocations`,
 `wl_adjustments`, `wl_calendar`, `wl_year_plans`, `wl_availability`, `wl_classes`, `wl_subjects`,

@@ -111,6 +111,47 @@ def in_program(value, program: str) -> bool:
     return program in progs or ALL_PROGRAMS in progs
 
 
+def skills_of(value) -> list[str]:
+    """Skill tags from a Skills cell ("Marketing; Statistics", commas work
+    too), each once whatever its case."""
+    out, seen = [], set()
+    for t in str(value).replace(",", ";").split(";"):
+        t = t.strip()
+        if t and t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(t)
+    return out
+
+
+def _tag_match(a: str, b: str) -> bool:
+    a, b = a.lower(), b.lower()
+    return a == b or (min(len(a), len(b)) >= 4 and (a in b or b in a))
+
+
+def suggestions(staff: pd.DataFrame, subject: dict, already=(), casual_only: bool = True) -> pd.DataFrame:
+    """People who could be added to a subject's pool: active staff not in
+    `already` whose Skills match the subject's (one tag inside another counts,
+    e.g. Marketing ~ Digital marketing), or whose home program is one the
+    subject is in. Best match first. Columns: Staff, Role, Skills that match,
+    Home program, Campuses, Score (2 per matching skill, 1 for the program)."""
+    tags = skills_of(subject.get("Skills", ""))
+    progs = [p for p in programs_of(subject.get("Programs", "")) if p != ALL_PROGRAMS]
+    rows = []
+    for _, r in staff.iterrows():
+        name = r["Staff"]
+        if (not name or name in already or str(r.get("Active", "")).upper() == "FALSE"
+                or (casual_only and "casual" not in str(r["Role"]).lower())):
+            continue
+        hits = [s for s in skills_of(r.get("Skills", "")) if any(_tag_match(s, t) for t in tags)]
+        home = r.get("Home discipline", "") in progs
+        if hits or home:
+            rows.append({"Staff": name, "Role": r["Role"], "Skills that match": "; ".join(hits),
+                         "Home program": r.get("Home discipline", ""), "Campuses": r.get("Campuses", ""),
+                         "Score": 2 * len(hits) + int(home)})
+    out = pd.DataFrame(rows, columns=["Staff", "Role", "Skills that match", "Home program", "Campuses", "Score"])
+    return out.sort_values(["Score", "Staff"], ascending=[False, True]).reset_index(drop=True)
+
+
 def with_program(value, program: str) -> str:
     """The Programs cell with `program` added (unchanged if it's already in,
     or open to all diplomas)."""

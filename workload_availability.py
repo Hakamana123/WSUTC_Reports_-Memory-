@@ -77,6 +77,18 @@ def responses(availability: pd.DataFrame, session: str, staff=None,
     return rows.sort_values("Staff").reset_index(drop=True), dupes
 
 
+def with_profile_campuses(resp: pd.DataFrame, staff: pd.DataFrame) -> pd.DataFrame:
+    """`responses` with each person's campuses for the session: the ones
+    their availability names, else their profile's (the Staff tab's
+    Campuses); blank still means any campus."""
+    if resp.empty or "Campuses" not in staff:
+        return resp
+    profile = dict(zip(staff["Staff"], staff["Campuses"]))
+    own = resp["Campuses"].fillna("").astype(str).str.strip()
+    return resp.assign(Campuses=[c if c else str(profile.get(n, "") or "").strip()
+                                 for n, c in zip(resp["Staff"], own)])
+
+
 def coverage(resp: pd.DataFrame, target: int) -> pd.DataFrame:
     """One row per slot, in day then period order: how many are available,
     who, and how many short of `target`."""

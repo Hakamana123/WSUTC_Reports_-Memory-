@@ -28,8 +28,13 @@ def _tables():
     out[wstore.LOG_NAME] = FakeBackend()
     if os.environ.get("WL_HARNESS_DATA") in ("staff", "subjects"):
         out["wl_staff"].write_all(wstore.STAFF.all_columns, [
-            [wstore.new_id(), "Ana Lee", "1", "Teacher (Ongoing)", "1", "Pat", "Business", "TRUE", "", "", ""],
-            [wstore.new_id(), "Cas Ng", "2", "Teacher (Casual)", "1", "Pat", "Arts", "TRUE", "", "", ""]])
+            [{"ID": wstore.new_id(), **d}.get(c, "") for c in wstore.STAFF.all_columns] for d in (
+                {"Staff": "Ana Lee", "Employee No": "1", "Role": "Teacher (Ongoing)", "FTE": "1", "Supervisor": "Pat",
+                 "Home discipline": "Business", "Active": "TRUE"},
+                {"Staff": "Cas Ng", "Employee No": "2", "Role": "Teacher (Casual)", "FTE": "1", "Supervisor": "Pat",
+                 "Home discipline": "Arts", "Campuses": "Parramatta", "Skills": "Sport; Marketing", "Active": "TRUE"},
+                {"Staff": "Bo Li", "Employee No": "3", "Role": "Teacher (Casual)", "FTE": "1", "Supervisor": "Pat",
+                 "Home discipline": "Business", "Active": "TRUE"})])
         out["wl_allocations"].write_all(wstore.ALLOCATIONS.all_columns, [
             [wstore.new_id(), "Ana Lee", "27 AUT", "1", "Business", "BUSM1047", "1", "16", "", "", ""],
             [wstore.new_id(), "Cas Ng", "26 SUM", "All", "Arts", "Stats", "1", "8", "", "", ""]])
