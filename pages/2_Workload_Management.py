@@ -985,7 +985,7 @@ with tab_dash:
                 with st.expander(f"{len(idle)} people with nothing {d_word} yet", icon=":material/person_off:"):
                     st.write(", ".join(idle))
 
-            _section("Classes needing a teacher", "Click one to open its slot on the Timetable tab.")
+            _section("Classes needing a teacher", "Click one to open it on the Timetable tab.")
             if d_open.empty:
                 st.caption("None — every class on the Timetable has a teacher." if not d_cls.empty
                            else f"No classes on the Timetable {d_word} yet.")
@@ -1722,10 +1722,16 @@ with tab_tt:
         s_pp = {x: i for i, x in enumerate(cfg.AVAILABILITY_PERIODS)}
         cl = sc.assign(_d=sc["Day"].map(s_dd), _t=sc["Time"].map(s_pp)).sort_values(["_d", "_t", "Campus"])
 
+        # parallel classes (same day, time and campus) are numbered: class 1, class 2, …
+        grp = cl.groupby(["Day", "Time", "Campus"])["ID"]
+        par_no = dict(zip(cl["ID"], grp.cumcount() + 1))
+        par_n = dict(zip(cl["ID"], grp.transform("size")))
+
         def _cls_text(cid):
             r_ = cl.set_index("ID").loc[cid]
             return (f"{cfg.AVAILABILITY_DAYS.get(r_['Day'], r_['Day'])} {r_['Time']} · {r_['Campus'] or 'no campus'}"
-                    f" · {r_['Staff'] or 'needs a teacher'}")
+                    + (f" · class {par_no[cid]}" if par_n[cid] > 1 else "")
+                    + f" · {r_['Staff'] or 'needs a teacher'}")
 
         left, right = st.columns([1, 1], gap="large")
         with left:
@@ -1739,21 +1745,45 @@ with tab_tt:
                                         key=f"tt_s_camp_{code}")
             free_ct = wtt.free_for_subject(blk_classes, resp_all, cands, quals, camp_new) if camp_new else {}
             slot_keys = [f"{d}|{x}" for d in wtt.DAYS for x in wtt.PERIODS]
-            sl = n2.selectbox(
-                "Day and time", slot_keys, index=None, placeholder="Pick a day and time",
-                key=f"tt_s_slot_{code}_{tt_lb}",
+            fk = st.session_state.get("tt_s_fk", 0)     # bumped after adding, to clear the form
+            n_each = n2.number_input(
+                "Classes at each time", min_value=1, max_value=10, value=1, step=1, key=f"tt_s_n_{code}_{tt_lb}_{fk}",
+                help="More than one when the subject runs parallel classes at the same campus and time, e.g. two "
+                "tutorial groups. Each is its own class with its own teacher.")
+            sls = st.multiselect(
+                "Days and times", slot_keys, placeholder="Pick one or more",
+                key=f"tt_s_slot_{code}_{tt_lb}_{fk}",
                 format_func=lambda k: f"{cfg.AVAILABILITY_DAYS[k.split('|')[0]]} {k.split('|')[1]}" + (
                     f" · {free_ct[tuple(k.split('|'))]} free" if camp_new else ""),
-                help="With a campus picked, each time says how many people who can teach this subject are free "
-                "then.",
+                help="A class is added at each time picked. With a campus picked, each time says how many people "
+                "who can teach this subject are free then.",
             )
             n3, n4 = st.columns(2)
-            ppl_new = _people_for(*sl.split("|"), camp_new) if sl and camp_new else None
+            # who's free at the times picked: one time → their status then; several → free at how many
+            sl_pairs = [tuple(k.split("|")) for k in sls]
+            if camp_new and sl_pairs:
+                per_slot = [_people_for(d_, p_, camp_new) for d_, p_ in sl_pairs]
+                if len(per_slot) == 1:
+                    ppl_new, who_new = per_slot[0], _who(per_slot[0])
+                else:
+                    n_free = {n: sum(int(dict(zip(x["Staff"], x["Status"])).get(n) == wtt.AVAILABLE)
+                                     for x in per_slot) for n in cands}
+                    ppl_new = per_slot[0].assign(_f=lambda x: x["Staff"].map(n_free)).assign(
+                        _q=lambda x: x["This subject"].map(lambda q: wsub.RANK.get(q, 9))).sort_values(
+                        ["_f", "_q", "Staff"], ascending=[False, True, True])
+                    q_new = dict(zip(ppl_new["Staff"], ppl_new["This subject"]))
+                    who_new = (lambda n: n + "".join(f" · {x}" for x in (
+                        (q_new.get(n) or "").lower(), f"free {n_free.get(n, 0)} of {len(sl_pairs)}") if x)
+                               if n else "Needs a teacher")
+                busy_at = {(d_, p_): set(x.loc[x["Status"] == wtt.TEACHING, "Staff"])
+                           for (d_, p_), x in zip(sl_pairs, per_slot)}
+            else:
+                ppl_new, who_new, busy_at = None, (lambda n: n or "Needs a teacher"), {}
             t_new = n3.selectbox(
                 "Teacher (optional)", [""] + ([] if ppl_new is None else list(ppl_new["Staff"])),
-                format_func=_who(ppl_new) if ppl_new is not None else (lambda n: n or "Needs a teacher"),
-                key=f"tt_s_tnew_{code}_{tt_lb}_{sl}_{camp_new}",
-                help="Free people who can teach it come first. Leave it as Needs a teacher to staff it later.",
+                format_func=who_new, key=f"tt_s_tnew_{code}_{tt_lb}_{'+'.join(sls)}_{camp_new}_{fk}",
+                help="Free people who can teach it come first. They take one class at each time picked (not where "
+                "they're already teaching); leave it as Needs a teacher to staff them later.",
             )
             s_progs = [x for x in wsub.programs_of(subj_df.loc[subj_df["Code"].map(wsub.norm_code) == code,
                                                                 "Programs"].iloc[0]) if x != wsub.ALL_PROGRAMS] \
@@ -1762,13 +1792,24 @@ with tab_tt:
             pr_new = n4.selectbox("Program", disciplines, key=f"tt_s_prog_{code}",
                                   index=disciplines.index(prog_new) if prog_new in disciplines else None,
                                   placeholder="Pick a program")
-            if st.button("Add class", icon=":material/add:", type="primary", disabled=not (camp_new and sl),
-                         key=f"tt_s_add_{code}_{tt_lb}"):
-                d_new, p_new = sl.split("|")
-                _add_rows(CLASSES, [{"ID": wstore.new_id(), "Staff": t_new, "Session": tt_session, "Block": tt_block,
-                                     "Day": d_new, "Time": p_new, "Campus": camp_new, "Discipline": pr_new or "",
-                                     "Subject": label_, "DI hrs/wk": "", "Notes": ""}])
-                st.toast("Class added — press Save to keep it.")
+            n_add = len(sls) * int(n_each)
+            if st.button("Add class" if n_add <= 1 else f"Add {n_add} classes", icon=":material/add:",
+                         type="primary", disabled=not (camp_new and sls), key=f"tt_s_add_{code}_{tt_lb}"):
+                rows_new, skipped = [], []
+                for d_new, p_new in sl_pairs:
+                    for k_ in range(int(n_each)):
+                        who_ = t_new if k_ == 0 and t_new and t_new not in busy_at.get((d_new, p_new), set()) else ""
+                        if k_ == 0 and t_new and not who_:
+                            skipped.append(f"{cfg.AVAILABILITY_DAYS[d_new]} {p_new}")
+                        rows_new.append({"ID": wstore.new_id(), "Staff": who_, "Session": tt_session,
+                                         "Block": tt_block, "Day": d_new, "Time": p_new, "Campus": camp_new,
+                                         "Discipline": pr_new or "", "Subject": label_, "DI hrs/wk": "",
+                                         "Notes": ""})
+                _add_rows(CLASSES, rows_new)
+                st.session_state["tt_s_fk"] = fk + 1
+                st.toast(f"{len(rows_new)} class(es) added — press Save to keep them."
+                         + (f" {t_new} is already teaching at {', '.join(skipped)}, so that one needs a teacher."
+                            if skipped else ""))
                 st.rerun()
 
         with right:

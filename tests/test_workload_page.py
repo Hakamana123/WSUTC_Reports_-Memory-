@@ -103,7 +103,7 @@ def test_timetable_by_subject_adds_a_class_and_assigns_a_teacher(monkeypatch):
     at.run()
     next(s for s in at.selectbox if s.label == "Subject").set_value("BUSM1047").run()   # Cas Ng is approved
     next(s for s in at.selectbox if s.key == "tt_s_camp_BUSM1047").set_value("Parramatta").run()
-    next(s for s in at.selectbox if s.label == "Day and time").set_value("Mon|8-11am").run()
+    next(m for m in at.multiselect if m.label == "Days and times").set_value(["Mon|8-11am"]).run()
     next(b for b in at.button if b.label == "Add class").click().run()
     assert not at.exception, [e.message for e in at.exception]
     cls = at.session_state["wl_data"]["wl_classes"]
@@ -116,3 +116,28 @@ def test_timetable_by_subject_adds_a_class_and_assigns_a_teacher(monkeypatch):
     next(b for b in at.button if b.label == "Assign").click().run()
     assert not at.exception, [e.message for e in at.exception]
     assert at.session_state["wl_data"]["wl_classes"].iloc[0]["Staff"] == "Cas Ng"
+
+
+def test_timetable_adds_classes_at_several_times_with_parallel_groups(monkeypatch):
+    monkeypatch.setenv("WL_HARNESS_DATA", "subjects")
+    at = AppTest.from_file(HARNESS, default_timeout=60)
+    at.run()
+    next(s for s in at.selectbox if s.label == "Subject").set_value("BUSM1047").run()
+    next(s for s in at.selectbox if s.key == "tt_s_camp_BUSM1047").set_value("Parramatta").run()
+    next(m for m in at.multiselect if m.label == "Days and times").set_value(["Mon|8-11am", "Wed|3-6pm"]).run()
+    next(n for n in at.number_input if n.label == "Classes at each time").set_value(2).run()
+    teacher = next(s for s in at.selectbox if s.label == "Teacher (optional)")
+    assert "free" in teacher.format_func("Cas Ng")                 # "· free n of 2"
+    teacher.set_value("Cas Ng").run()
+    add = next(b for b in at.button if b.label.startswith("Add"))
+    assert add.label == "Add 4 classes"
+    add.click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    cls = at.session_state["wl_data"]["wl_classes"]
+    assert len(cls) == 4 and set(zip(cls["Day"], cls["Time"])) == {("Mon", "8-11am"), ("Wed", "3-6pm")}
+    # the teacher takes one class at each time; the parallel ones still need a teacher
+    assert sorted(cls["Staff"]) == ["", "", "Cas Ng", "Cas Ng"]
+    # the parallel classes are told apart, and the form is cleared for the next add
+    cls_opts = next(s for s in at.selectbox if s.label == "Class").options
+    assert any("class 2" in o for o in cls_opts)
+    assert next(m for m in at.multiselect if m.label == "Days and times").value == []

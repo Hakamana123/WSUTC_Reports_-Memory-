@@ -115,8 +115,11 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   - **By subject** (the default, for program coordinators): the
     program's subjects with their class and needs-a-teacher counts; pick
     one (there or under Subject at the top), then **1 · Add a class** —
-    campus, day and time (each time shows how many people who can teach
-    the subject are free then), optional teacher, program — and
+    campus, one or more days and times (each shows how many people who can
+    teach the subject are free then), how many parallel classes at each
+    time (e.g. two tutorial groups: each its own class, numbered class 1,
+    class 2), optional teacher (one class at each time, not where they're
+    already teaching), program — and
     **2 · Assign a teacher** to each of its classes, with people free then
     and Approved / Interested / Taught before for the subject listed first.
     Its classes are listed below, with an editor to change or remove them.
