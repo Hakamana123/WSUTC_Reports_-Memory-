@@ -530,3 +530,44 @@ def test_period_loads_for_a_block_and_a_session():
     assert aut.at["Ana", "Hours"] == 72 and aut.at["Ana", "Allowance"] == 16 * 12
     assert aut.at["Ana", "What"] == "AB1: MATH1001 | AB2: MATH1002"
     assert aut.at["Ana", "Band"] == cfg.BAND_LIGHT                                       # 72 / 192
+
+
+def test_ids_never_look_like_numbers():
+    import re
+    for _ in range(3000):
+        assert not re.fullmatch(r"[0-9e]+", wstore.new_id())
+
+
+def test_repeated_ids_are_made_unique_on_load():
+    assert wstore.unique_ids(["inf", "a1", "inf", "", "", "inf", "inf-2"]) == \
+        ["inf", "a1", "inf-2", "", "", "inf-3", "inf-2-2"]
+
+
+def test_a_sheet_with_a_repeated_id_loads_and_saves():
+    b = FakeBackend()
+    t = wstore.STAFF
+    b.write_all(t.all_columns, [["inf" if c == "ID" else (n if c == "Staff" else "") for c in t.all_columns]
+                                for n in ("Ana Lee", "Bo Li")])
+    df = wstore.load(b, t)
+    assert list(df["ID"]) == ["inf", "inf-2"]
+    df.loc[1, "Role"] = "Teacher (Casual)"
+    out = wstore.save(b, FakeBackend(), t, df, ["inf-2"], [], "me")
+    assert list(out["ID"]) == ["inf", "inf-2"] and list(out["Role"]) == ["", "Teacher (Casual)"]
+
+
+def test_workload_sheets_are_read_as_text(monkeypatch):
+    import store
+    from gspread.utils import numericise_all
+    raw = [["ID", "Staff"], ["5e12345678", "Ana"], ["0123456789", "Bo"]]
+
+    class Ws:
+        def get_all_records(self, numericise_ignore=()):
+            # as gspread's own get_all_records: "all" skips numericising
+            return [dict(zip(raw[0], r if "all" in numericise_ignore else numericise_all(r))) for r in raw[1:]]
+
+    b = store.GSheetBackend.__new__(store.GSheetBackend)
+    monkeypatch.setattr(b, "_ws", lambda: Ws(), raising=False)
+    b._as_text = True
+    assert [r["ID"] for r in b.read_records()] == ["5e12345678", "0123456789"]
+    b._as_text = False                       # the mapping app's own Sheet is read as before
+    assert [r["ID"] for r in b.read_records()] == [float("inf"), 123456789]

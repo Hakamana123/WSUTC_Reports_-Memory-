@@ -108,13 +108,37 @@ def backends_from_secrets(secrets) -> dict[str, GSheetBackend]:
     """{table name: backend} for every table plus the log."""
     sa = dict(secrets["gcp_service_account"])
     sheet_id = secrets.get("workload", {}).get("sheet_id") or DEFAULT_SHEET_ID
-    out = {t.name: GSheetBackend(sa, sheet_id, t.name, len(t.all_columns)) for t in TABLES.values()}
-    out[LOG_NAME] = GSheetBackend(sa, sheet_id, LOG_NAME, len(LOG_COLUMNS))
+    out = {t.name: GSheetBackend(sa, sheet_id, t.name, len(t.all_columns), as_text=True) for t in TABLES.values()}
+    out[LOG_NAME] = GSheetBackend(sa, sheet_id, LOG_NAME, len(LOG_COLUMNS), as_text=True)
     return out
 
 
 def new_id() -> str:
-    return uuid.uuid4().hex[:10]
+    """A 10-character hex ID with a letter other than e in it, so nothing
+    reads it as a number (all digits, or digits around an e like 5e12345678)."""
+    while True:
+        i = uuid.uuid4().hex[:10]
+        if any(ch in "abcdf" for ch in i):
+            return i
+
+
+def unique_ids(ids) -> list[str]:
+    """`ids` with any repeat renamed id-2, id-3, … in order, so each row can
+    be found by its ID. Repeats came from IDs a Sheet read back as numbers
+    (two of them as inf); the renamed IDs are kept on the next save."""
+    seen: dict[str, int] = {}
+    out = []
+    for i in ids:
+        if i and i in seen:
+            seen[i] += 1
+            n = seen[i]
+            while f"{i}-{n}" in seen:
+                n += 1
+            seen[i] = n
+            i = f"{i}-{n}"
+        seen.setdefault(i, 1)
+        out.append(i)
+    return out
 
 
 def empty(table: Table) -> pd.DataFrame:
@@ -126,7 +150,9 @@ def load(backend: Backend, table: Table) -> pd.DataFrame:
     if df.empty:
         return empty(table)
     df = df.reindex(columns=table.all_columns, fill_value="")
-    return df.astype(str).replace({"nan": "", "None": ""})
+    df = df.astype(str).replace({"nan": "", "None": ""})
+    df["ID"] = unique_ids(df["ID"])
+    return df
 
 
 def load_log(log_backend: Backend) -> pd.DataFrame:

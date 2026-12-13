@@ -76,6 +76,7 @@ class GSheetBackend:
         sheet_id: str,
         worksheet: str,
         n_cols: int | None = None,
+        as_text: bool = False,
     ):
         import gspread
         from google.oauth2.service_account import Credentials
@@ -89,6 +90,9 @@ class GSheetBackend:
         self._sheet_id = sheet_id
         self._worksheet_name = worksheet
         self._n_cols = n_cols or len(STORED_COLUMNS)
+        # gspread turns number-like text into numbers on read ("0123" -> 123,
+        # "5e12345678" -> inf); as_text keeps every cell as the text written
+        self._as_text = as_text
 
     def _ws(self):
         import gspread
@@ -100,7 +104,7 @@ class GSheetBackend:
             return sh.add_worksheet(self._worksheet_name, rows=1, cols=self._n_cols)
 
     def read_records(self) -> list[dict]:
-        return self._ws().get_all_records()
+        return self._ws().get_all_records(numericise_ignore=["all"] if self._as_text else [])
 
     def write_all(self, header: list[str], rows: list[list[str]]) -> None:
         ws = self._ws()
