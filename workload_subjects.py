@@ -90,7 +90,18 @@ def labels(subjects: pd.DataFrame) -> dict[str, str]:
 
 
 def programs_of(value) -> list[str]:
-    return [p.strip() for p in str(value).replace(",", ";").split(";") if p.strip()]
+    """The programs in a Programs cell. They're separated by ; — a comma
+    separates too, except inside a program's own name ("Culture, Society
+    and Justice")."""
+    known = {p.lower() for p in cfg.DISCIPLINES} | {ALL_PROGRAMS.lower()}
+    out = []
+    for part in str(value).split(";"):
+        part = part.strip()
+        if "," in part and part.lower() not in known:
+            out += [p.strip() for p in part.split(",") if p.strip()]
+        elif part:
+            out.append(part)
+    return out
 
 
 def in_program(value, program: str) -> bool:
@@ -98,6 +109,73 @@ def in_program(value, program: str) -> bool:
     (an "All diplomas" subject belongs to every one)."""
     progs = programs_of(value)
     return program in progs or ALL_PROGRAMS in progs
+
+
+def with_program(value, program: str) -> str:
+    """The Programs cell with `program` added (unchanged if it's already in,
+    or open to all diplomas)."""
+    progs = programs_of(value)
+    return "; ".join(progs if in_program(value, program) else progs + [program])
+
+
+def without_program(value, program: str) -> str:
+    """The Programs cell with `program` taken out. An "All diplomas" subject
+    is left as it is: it can't leave one program on its own."""
+    return "; ".join(p for p in programs_of(value) if p != program)
+
+
+def parse_list(text: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """Subjects pasted one per line — "BUSM1045 Marketing Principles",
+    "BUSM 1045 - Marketing", or two columns copied from Excel — as
+    ([(code, name)], lines without a code). A code seen twice keeps the first."""
+    found, bad, seen = [], [], set()
+    for line in str(text).splitlines():
+        if not line.strip():
+            continue
+        code = code_of(line)
+        if not code:
+            bad.append(line.strip())
+            continue
+        name = _CODE.sub("", line, count=1).strip(" \t-–—:,;|")
+        if code not in seen:
+            seen.add(code)
+            found.append((code, name))
+    return found, bad
+
+
+def program_changes(subjects: pd.DataFrame, program: str, add: list[tuple[str, str]] = (),
+                    remove=()) -> tuple[dict[str, dict], list[dict], dict[str, list[str]]]:
+    """What to change so `program` gains the subjects in `add` ([(code,
+    name)]) and loses those in `remove` (codes), leaving every other
+    program's subjects alone: (updates {id: values}, new rows, notes).
+    A code already in the list just gets the program added to its Programs;
+    a new one becomes a Core subject in this program. notes: "already" (in
+    the program already), "all" (open to all diplomas, so not taken off)."""
+    rows = {}
+    for _, r in subjects.iterrows():
+        rows.setdefault(norm_code(r["Code"]), r)
+    updates, new, notes = {}, [], {"already": [], "all": []}
+    for code, name in add:
+        code = norm_code(code)
+        r = rows.get(code)
+        if r is None:
+            if code not in {n["Code"] for n in new}:
+                new.append({"Code": code, "Subject": name, "Programs": program, "Type": "Core",
+                            "Active": "TRUE", "Notes": ""})
+        elif in_program(r["Programs"], program):
+            notes["already"].append(code)
+        else:
+            updates[r["ID"]] = {"Programs": with_program(r["Programs"], program),
+                                **({"Subject": name} if name and not str(r["Subject"]).strip() else {})}
+    for code in remove:
+        r = rows.get(norm_code(code))
+        if r is None:
+            continue
+        if ALL_PROGRAMS in programs_of(r["Programs"]):
+            notes["all"].append(norm_code(code))
+        elif program in programs_of(r["Programs"]):
+            updates[r["ID"]] = {"Programs": without_program(r["Programs"], program)}
+    return updates, new, notes
 
 
 def seed_rows(subjects: pd.DataFrame) -> list[dict]:

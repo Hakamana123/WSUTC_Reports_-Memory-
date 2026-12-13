@@ -48,4 +48,5 @@ def _tables():
 if "_harness_tables" not in st.session_state:
     st.session_state["_harness_tables"] = _tables()
 wstore.backends_from_secrets = lambda secrets: st.session_state["_harness_tables"]
+st.cache_resource.clear()      # the page caches its Sheet connection; each test brings its own tables
 runpy.run_path(str(REPO / "pages" / "2_Workload_Management.py"), run_name="__main__")

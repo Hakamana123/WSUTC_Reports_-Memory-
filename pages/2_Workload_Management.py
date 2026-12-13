@@ -336,7 +336,7 @@ with save_col:
 
 
 def edit_table(table, visible: pd.DataFrame, column_config: dict, order: list[str],
-               defaults: dict, key: str) -> None:
+               defaults: dict, key: str, num_rows: str = "dynamic") -> None:
     """A dynamic-rows editor over `visible` (a slice of the table). Changes,
     new rows and deleted rows are merged straight back into the session copy
     and queued for saving."""
@@ -355,7 +355,7 @@ def edit_table(table, visible: pd.DataFrame, column_config: dict, order: list[st
     edited = st.data_editor(
         view,
         column_config={"ID": None, **column_config},
-        num_rows="dynamic",
+        num_rows=num_rows,
         hide_index=True,
         use_container_width=True,
         key=f"{key}_{st.session_state['wl_ver']}",
@@ -1961,42 +1961,127 @@ with tab_subj:
                     st.toast(f"{sp_code}: {n_ch} change(s) — press Save to keep them.")
                     st.rerun()
 
-    _section(
-        "Subject list", "Every subject, and the programs it belongs to.",
-        help="One row per subject. **Programs**: separate several with ; — *All diplomas* for an elective open "
-        "to every diploma. Untick **Active** for a subject that no longer runs (its history stays). Class "
-        "subjects on the Timetable start with the code, which is how Taught before is found.",
-    )
-    seed = wsub.seed_rows(subj_df)
-    if seed:
-        c1, c2 = st.columns([2, 3], vertical_alignment="center")
-        if c1.button(f"Add The College's published electives ({len(seed)})", icon=":material/download:"):
-            _add_rows(SUBJECTS, [{"ID": wstore.new_id(), **r} for r in seed])
-            st.toast(f"{len(seed)} subjects added — press Save to keep them.")
-            st.rerun()
-        c2.caption("From The College's Elective Subjects Guide (westernsydney.edu.au). Core subjects aren't "
-                   "published, so add them below.")
-    # .astype(bool): on an empty table the mask would be an empty list of columns
-    sl_vis = subj_df if not disc_filter else subj_df[subj_df["Programs"].map(
-        lambda v: any(wsub.in_program(v, p_) for p_ in disc_filter)).astype(bool)]
-    if disc_filter:
-        st.caption("Subjects in " + ", ".join(disc_filter) + " (Program, at the top), and those open to all diplomas.")
-    edit_table(
-        SUBJECTS, sl_vis.assign(_c=sl_vis["Code"].map(wsub.norm_code)).sort_values("_c").drop(columns="_c"),
-        column_config={
-            "Code": st.column_config.TextColumn("✏️ Code", required=True, width=110, pinned=True),
-            "Subject": st.column_config.TextColumn("✏️ Subject", width="large"),
-            "Programs": st.column_config.TextColumn("✏️ Programs", width="medium",
-                                                    help="Separate with ; — or All diplomas."),
-            "Type": st.column_config.SelectboxColumn("✏️ Type", options=wsub.TYPES, width="small"),
-            "Active": st.column_config.CheckboxColumn("✏️ Active", width="small"),
-            "Notes": st.column_config.TextColumn("✏️ Notes", width="large"),
-        },
-        order=SUBJECTS.columns,
-        defaults={"Active": "TRUE", "Type": "Core",
-                  "Programs": disc_filter[0] if len(disc_filter) == 1 else ""},
-        key="ed_subjects",
-    )
+    sl_prog = disc_filter[0] if len(disc_filter) == 1 else None
+    sl_cfg = {
+        "Code": st.column_config.TextColumn("✏️ Code", required=True, width=110, pinned=True),
+        "Subject": st.column_config.TextColumn("✏️ Subject", width="large"),
+        "Programs": st.column_config.TextColumn("✏️ Programs", width="medium",
+                                                help="Separate with ; — or All diplomas."),
+        "Type": st.column_config.SelectboxColumn("✏️ Type", options=wsub.TYPES, width="small"),
+        "Active": st.column_config.CheckboxColumn("✏️ Active", width="small"),
+        "Notes": st.column_config.TextColumn("✏️ Notes", width="large"),
+    }
+
+    def _sorted(df):
+        return df.assign(_c=df["Code"].map(wsub.norm_code)).sort_values("_c").drop(columns="_c")
+
+    def _apply_program(updates, new, notes, what):
+        _update_rows(SUBJECTS, updates)
+        _add_rows(SUBJECTS, [{"ID": wstore.new_id(), **r} for r in new])
+        msg = [f"{len(new)} new" if new else "", f"{len(updates)} {what}" if updates else ""]
+        if notes["already"]:
+            msg.append(f"{len(notes['already'])} already in {sl_prog}")
+        if notes["all"]:
+            msg.append(f"{', '.join(notes['all'])} open to all diplomas, so left in")
+        st.session_state["sl_msg"] = "; ".join(m for m in msg if m) + (
+            " — press Save to keep them." if updates or new else ".")
+        _bump()
+        st.rerun()
+
+    if sl_prog is None:
+        _section(
+            "Subject list", "Every subject, and the programs it belongs to.",
+            help="One row per subject, however many programs it's in. **Programs**: separate several with ; — "
+            "*All diplomas* for an elective open to every diploma. Untick **Active** for a subject that no "
+            "longer runs (its history stays). Class subjects on the Timetable start with the code, which is "
+            "how Taught before is found.",
+        )
+        st.info("**Program coordinators:** pick your program under **Program** at the top to add your subjects "
+                "and manage them. A subject in several programs is one row, shared.",
+                icon=":material/arrow_upward:")
+        seed = wsub.seed_rows(subj_df)
+        if seed:
+            c1, c2 = st.columns([2, 3], vertical_alignment="center")
+            if c1.button(f"Add The College's published electives ({len(seed)})", icon=":material/download:"):
+                _add_rows(SUBJECTS, [{"ID": wstore.new_id(), **r} for r in seed])
+                st.toast(f"{len(seed)} subjects added — press Save to keep them.")
+                st.rerun()
+            c2.caption("From The College's Elective Subjects Guide (westernsydney.edu.au). Core subjects aren't "
+                       "published: each program coordinator adds theirs.")
+        # .astype(bool): on an empty table the mask would be an empty list of columns
+        sl_vis = subj_df if not disc_filter else subj_df[subj_df["Programs"].map(
+            lambda v: any(wsub.in_program(v, p_) for p_ in disc_filter)).astype(bool)]
+        if disc_filter:
+            st.caption("Subjects in " + ", ".join(disc_filter) + " (Program, at the top), and those open to "
+                       "all diplomas. Pick one program to add or take off subjects.")
+        edit_table(SUBJECTS, _sorted(sl_vis), column_config=sl_cfg, order=SUBJECTS.columns,
+                   defaults={"Active": "TRUE", "Type": "Core"}, key="ed_subjects")
+    else:
+        in_p = subj_df["Programs"].map(lambda v: wsub.in_program(v, sl_prog)).astype(bool)
+        own = subj_df[in_p]
+        n_all = int(own["Programs"].map(lambda v: wsub.ALL_PROGRAMS in wsub.programs_of(v)).sum())
+        n_shared = int(own["Programs"].map(lambda v: len(wsub.programs_of(v)) > 1
+                                           and wsub.ALL_PROGRAMS not in wsub.programs_of(v)).sum())
+        _section(
+            f"{sl_prog} subjects",
+            f"{len(own)} subject(s): {len(own) - n_all - n_shared} only in {sl_prog}, {n_shared} shared with "
+            f"other programs, {n_all} open to all diplomas.",
+            help=f"The subjects in {sl_prog} (Program, at the top). A subject in several programs is one row: "
+            f"adding one that's already in another program adds {sl_prog} to it, and taking it off removes "
+            f"only {sl_prog}. Edit names, type, active and notes in the table; *Programs* shows every program "
+            "it's in.",
+        )
+        if st.session_state.get("sl_msg"):
+            st.success(st.session_state.pop("sl_msg"), icon=":material/check:")
+
+        others = {c: lb for c, lb in wsub.labels(subj_df).items() if c not in set(own["Code"].map(wsub.norm_code))}
+        progs_by_code = dict(zip(subj_df["Code"].map(wsub.norm_code), subj_df["Programs"]))
+        with st.expander(f"Add subjects to {sl_prog}", expanded=own.empty, icon=":material/add:"):
+            with st.form(f"sl_add_{sl_prog}", clear_on_submit=True, border=False):
+                pick = st.multiselect(
+                    "From the subject list", list(others), format_func=lambda c: others[c] + (
+                        f"  ·  in {progs_by_code[c]}" if str(progs_by_code.get(c, "")).strip() else ""),
+                    placeholder="Subjects already in other programs" if others else "Nothing else in the list yet",
+                    help=f"Shared, not copied: {sl_prog} is added to the subject's Programs.",
+                )
+                pasted = st.text_area(
+                    "Or type or paste new ones, one per line", height=120,
+                    placeholder="BUSM1045 Marketing Principles\nACCT1001 Accounting Information for Business",
+                    help="Code then name, one subject a line. Two columns copied from Excel work too. A code "
+                    "that's already in the list is shared, not copied.",
+                )
+                if st.form_submit_button(f"Add to {sl_prog}", icon=":material/add:", type="primary"):
+                    found, bad = wsub.parse_list(pasted)
+                    if bad:
+                        st.warning("No subject code at the start of: " + "; ".join(bad[:5])
+                                   + (" …" if len(bad) > 5 else "") + ". Use e.g. BUSM1045 Marketing.")
+                    if pick or found:
+                        _apply_program(*wsub.program_changes(subj_df, sl_prog, add=[(c, "") for c in pick] + found),
+                                       f"shared into {sl_prog}")
+        if own.empty:
+            st.caption(f"No subjects in {sl_prog} yet. Add them above.")
+        else:
+            edit_table(
+                SUBJECTS, _sorted(own),
+                column_config={**sl_cfg, "Programs": st.column_config.TextColumn(
+                    "Programs", width="medium", disabled=True,
+                    help=f"Every program it's in. Use Add / Take off to change {sl_prog}'s; pick no program at "
+                    "the top to edit this column directly.")},
+                order=SUBJECTS.columns, defaults={}, key=f"ed_subjects_{sl_prog}", num_rows="fixed",
+            )
+            takeable = {wsub.norm_code(c): wsub.label(wsub.norm_code(c), n) for c, n, p in
+                        zip(own["Code"], own["Subject"], own["Programs"])
+                        if wsub.ALL_PROGRAMS not in wsub.programs_of(p)}
+            with st.expander(f"Take subjects off {sl_prog}", icon=":material/remove:"):
+                with st.form(f"sl_off_{sl_prog}", clear_on_submit=True, border=False):
+                    off = st.multiselect(
+                        "Subjects", list(takeable), format_func=takeable.get,
+                        placeholder="Pick subjects" if takeable else "Nothing to take off",
+                        help="Removes them from this program only; other programs keep them. Electives open to "
+                        "all diplomas can't leave one program. To stop a subject everywhere, untick Active.",
+                    )
+                    if st.form_submit_button(f"Take off {sl_prog}", icon=":material/remove:") and off:
+                        _apply_program(*wsub.program_changes(subj_df, sl_prog, remove=off), f"taken off {sl_prog}")
 
 
 # ---------------------------------------------------------------- history

@@ -83,3 +83,53 @@ def test_diff_on_empty_pool():
     updates, adds, removes = ws.diff(pd.DataFrame(columns=POOL.all_columns),
                                      ws.want_from(["A1111"], [], name="Ana"), lambda r: True)
     assert not updates and not removes and adds[0]["Status"] == "Approved"
+
+
+def test_with_and_without_program():
+    assert ws.with_program("Business", "Arts") == "Business; Arts"
+    assert ws.with_program("Business; Arts", "Arts") == "Business; Arts"
+    assert ws.with_program("", "Arts") == "Arts"
+    assert ws.with_program("All diplomas", "Arts") == "All diplomas"
+    assert ws.without_program("Business; Arts", "Arts") == "Business"
+    assert ws.without_program("All diplomas", "Arts") == "All diplomas"
+
+
+def test_parse_list_takes_codes_and_names_from_pasted_lines():
+    found, bad = ws.parse_list(
+        "BUSM1045 Marketing Principles\nacct 1001 - Accounting Information\n"
+        "BUSM1045 again\n\nECON1006\tEconomics\nnot a subject")
+    assert found == [("BUSM1045", "Marketing Principles"), ("ACCT1001", "Accounting Information"),
+                     ("ECON1006", "Economics")]
+    assert bad == ["not a subject"]
+
+
+def test_program_changes_shares_a_subject_instead_of_copying_it():
+    subjects = pd.DataFrame([
+        {"ID": "s1", "Code": "BUSM1045", "Subject": "Marketing", "Programs": "Business", "Type": "Core",
+         "Active": "TRUE", "Notes": ""},
+        {"ID": "s2", "Code": "BEHV2017", "Subject": "Mental Health", "Programs": "All diplomas",
+         "Type": "Elective", "Active": "TRUE", "Notes": ""},
+        {"ID": "s3", "Code": "HUMN1001", "Subject": "", "Programs": "Arts; Health Science", "Type": "Core",
+         "Active": "TRUE", "Notes": ""},
+    ])
+    updates, new, notes = ws.program_changes(
+        subjects, "Arts", add=[("busm 1045", "Marketing"), ("ARTS1001", "Writing"), ("BEHV2017", "")])
+    assert updates == {"s1": {"Programs": "Business; Arts"}}
+    assert [(n["Code"], n["Subject"], n["Programs"]) for n in new] == [("ARTS1001", "Writing", "Arts")]
+    assert notes["already"] == ["BEHV2017"]
+
+    updates, new, notes = ws.program_changes(subjects, "Arts", remove=["HUMN1001", "BEHV2017", "NOPE0000"])
+    assert updates == {"s3": {"Programs": "Health Science"}} and new == []
+    assert notes["all"] == ["BEHV2017"]
+
+    updates, _, _ = ws.program_changes(subjects, "Health Science", add=[("HUMN1001", "Humanities")])
+    assert updates == {}           # already there; the name isn't changed by a share
+    updates, _, _ = ws.program_changes(subjects, "Business", add=[("HUMN1001", "Humanities")])
+    assert updates == {"s3": {"Programs": "Arts; Health Science; Business", "Subject": "Humanities"}}
+
+
+def test_a_program_name_with_a_comma_stays_whole():
+    assert ws.programs_of("Culture, Society and Justice; Arts") == ["Culture, Society and Justice", "Arts"]
+    assert ws.programs_of("Business, Arts") == ["Business", "Arts"]
+    assert ws.with_program("Business", "Culture, Society and Justice") == "Business; Culture, Society and Justice"
+    assert ws.in_program("Business; Culture, Society and Justice", "Culture, Society and Justice")

@@ -39,3 +39,28 @@ def test_page_runs_with_a_program_and_subject_picked(monkeypatch, data):
     for showing in ("S:AUT", "Y"):
         next(s for s in at.selectbox if s.label == "Showing").set_value(showing).run()
         assert not at.exception, (showing, [e.message for e in at.exception])
+
+
+def test_a_program_coordinator_adds_shares_and_takes_off_subjects(monkeypatch):
+    monkeypatch.setenv("WL_HARNESS_DATA", "subjects")
+    at = AppTest.from_file(HARNESS, default_timeout=60)
+    at.run()
+    next(m for m in at.multiselect if m.label == "Program").set_value(["Arts"]).run()
+
+    def subjects():
+        df = at.session_state["wl_data"]["wl_subjects"]
+        return dict(zip(df["Code"], df["Programs"]))
+
+    # SPRT1010 is a Business elective: Arts shares it; BUSM1045 is new
+    next(m for m in at.multiselect if m.label == "From the subject list").set_value(["SPRT1010"])
+    next(t for t in at.text_area if t.label.startswith("Or type or paste")).input("BUSM1045 Marketing Principles")
+    next(b for b in at.button if b.label == "Add to Arts").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert subjects()["SPRT1010"] == "Business; Arts"
+    assert subjects()["BUSM1045"] == "Arts"
+    assert sum(c == "SPRT1010" for c in at.session_state["wl_data"]["wl_subjects"]["Code"]) == 1
+
+    next(m for m in at.multiselect if m.label == "Subjects").set_value(["SPRT1010"])
+    next(b for b in at.button if b.label == "Take off Arts").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert subjects()["SPRT1010"] == "Business"

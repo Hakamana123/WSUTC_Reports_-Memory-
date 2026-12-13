@@ -117,8 +117,15 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   default. **Subject list**: code, name, programs (`;`-separated, or *All
   diplomas*), type, active. *Add The College's published electives* fills
   in the 25 electives from The College's Elective Subjects Guide
-  (`workload_subjects.SEED`); core subjects aren't published, so they're
-  added by hand. On the Timetable, a slot's *Who can teach* shows each
+  (`workload_subjects.SEED`); core subjects aren't published, so each
+  program coordinator adds theirs. With one **Program** picked at the top it
+  becomes *that program's subjects*: **Add subjects to** it from the list
+  (shared, not copied: the program is added to the subject's Programs) or
+  by typing or pasting `CODE Name` lines (two columns from Excel work);
+  **Take subjects off** it removes only that program (an *All diplomas*
+  elective can't leave one program). A subject in several programs is one
+  row. Program names may contain a comma ("Culture, Society and Justice");
+  programs are separated by `;`. On the Timetable, a slot's *Who can teach* shows each
   person's standing for the class's subject (qualified people first, with a
   Sessionals only switch), and *Add a class* picks from the subject list.
 - **People** — one person's profile: role, FTE, target and pace, hours per
