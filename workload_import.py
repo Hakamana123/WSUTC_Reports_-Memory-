@@ -64,6 +64,23 @@ def name_key(name: str) -> tuple[str, str]:
     return surname, (given[0] if given else "")
 
 
+def person_keys(name: str) -> set[tuple[str, str]]:
+    """Every (surname, first given name) a name could mean, to match one
+    person written two ways. "Surname, Given …" means one thing; "Given …
+    Surname" with three or more words might have a longer surname, so
+    "Abdullah Al Aabed" gives both ("al aabed", "abdullah") and ("aabed",
+    "abdullah") and matches "Al Aabed, Mr Abdullah". Hyphens count as spaces
+    ("Welsh-Burke" = "welsh burke"); titles are ignored."""
+    name = str(name).strip()
+    if "," in name:
+        k = name_key(name)
+        return {k} if k[0] else set()
+    words = [w for w in _words(name) if w not in TITLES]
+    if len(words) < 2:
+        return {(words[0], "")} if words else set()
+    return {(" ".join(words[i:]), words[0]) for i in range(1, len(words))}
+
+
 def _emp(v) -> str:
     s = str(v).strip()
     if s.lower() in ("", "nan", "none"):

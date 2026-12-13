@@ -1258,9 +1258,11 @@ with tab_staff:
     with st.expander("Upload staff and teaching from Excel", icon=":material/upload_file:"):
         st.caption(
             "Download the template, fill in the **Staff** sheet — and the **Teaching** sheet too if you "
-            "like, one line per subject — then upload it. People already here are matched by Employee No, "
-            "then name; blank cells keep what's on file, so the same file can be uploaded again after "
-            "changes. Nothing is saved until you press Save."
+            "like, one line per subject — then upload it. A staff list in another layout works too if its "
+            "first sheet's name starts with *Staff* and it has Name, Role and Program columns. People "
+            "already here are matched by Employee No, then by name in either order (*Abdullah Al Aabed* is "
+            "*Al Aabed, Mr Abdullah*), so nobody is added twice. Blank cells keep what's on file, notes are "
+            "added to, and the same file can be uploaded again. Nothing is saved until you press Save."
         )
         st.download_button(
             "Download the template", icon=":material/download:", data=wupload.template_xlsx(disciplines, year_sessions),
@@ -1276,6 +1278,9 @@ with tab_staff:
             u[1].metric("Staff updated", len(ch.staff_updates))
             u[2].metric("New teaching lines", len(ch.new_teaching))
             u[3].metric("Teaching updated", len(ch.teaching_updates))
+            if ch.check:
+                st.warning("**Check before applying — new, but like someone already here:**\n"
+                           + "\n".join(f"- {x}" for x in ch.check), icon=":material/group:")
             skipped = up.problems + ch.problems
             if skipped:
                 st.warning(f"**{len(skipped)} row(s) skipped:**\n" + "\n".join(f"- {x}" for x in skipped))
@@ -1288,7 +1293,8 @@ with tab_staff:
                 [{"What": "New staff", "Who": r["Staff"],
                   "Details": " · ".join(f"{c}: {r[c]}" for c in ("Role", "FTE", "Supervisor", "Home discipline")
                                         if r.get(c))} for r in ch.new_staff]
-                + [{"What": "Staff updated", "Who": name_by_id.get(i, i),
+                + [{"What": "Staff updated", "Who": name_by_id.get(i, i)
+                    + (f"  ← {ch.matched[i]}" if i in ch.matched else ""),
                     "Details": " · ".join(f"{c}: {v}" for c, v in upd.items())} for i, upd in ch.staff_updates.items()]
                 + [{"What": "New teaching", "Who": r["Staff"],
                     "Details": " · ".join(str(r.get(c, "")) for c in ("Session", "Block", "Subject", "Discipline")

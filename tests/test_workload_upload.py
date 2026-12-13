@@ -118,3 +118,59 @@ def test_headers_are_found_by_name():
     out.seek(0)
     up = wup.parse_upload(out, PROGRAMS)
     assert up.staff[0]["Supervisor"] == "Pat" and up.staff[0]["Home discipline"] == "Science"
+
+
+def directory_list(rows) -> BytesIO:
+    """A list laid out like a directory export: a "Staff by program" sheet with
+    Program, Name, Role, Directory job title, Source, Notes, and another sheet."""
+    out = BytesIO()
+    with pd.ExcelWriter(out) as xw:
+        pd.DataFrame(rows, columns=["Program", "Name", "Role", "Directory job title", "Source", "Notes"]).to_excel(
+            xw, sheet_name="Staff by program", index=False)
+        pd.DataFrame([["Someone Else", "Leadership"]], columns=["Name", "Notes"]).to_excel(
+            xw, sheet_name="Other staff and checks", index=False)
+    out.seek(0)
+    return out
+
+
+def test_person_keys_match_names_written_either_way():
+    from workload_import import person_keys
+    assert person_keys("Al Aabed, Mr Abdullah") & person_keys("Abdullah Al Aabed")
+    assert person_keys("Welsh-Burke, Nicola") & person_keys("Nicola Welsh-Burke")
+    assert person_keys("Banayoti, Mr Karim") & person_keys("Dr Karim Banayoti")
+    assert not person_keys("Banayoti, Mr Karim") & person_keys("Kim Banayoti")
+
+
+def test_a_directory_list_is_read_and_matched_without_duplicates():
+    st_ = staff({"Staff": "Al Aabed, Mr Abdullah", "Role": "Teacher (Ongoing)", "Home discipline": "Business",
+                 "Notes": "On leave AB2"},
+                {"Staff": "Welsh-Burke, Nicola", "Role": "Teacher (Ongoing)"},
+                {"Staff": "Al Kazaaly, Sabah", "Role": "Teacher (Casual)"})
+    up = wup.parse_upload(directory_list([
+        ("Business", "Abdullah Al Aabed", "Sessional teacher", "Casual Teacher, Business", "Directory only",
+         "Missing from 2026 list"),
+        ("Academic Success", "Nicola Welsh-Burke", "Teacher", "Teacher", "2026 list", ""),
+        ("Science", "Sabah Al Khazaaly", "Sessional teacher", "Casual Teacher, Science", "Directory only", ""),
+        ("Arts", "Elisha Barrett", "Program Coordinator", "Program Coordinator, Arts", "2026 list", ""),
+        ("Arts", "Elisha Barrett", "Program Coordinator", "Program Coordinator, Arts", "2026 list", ""),
+    ]), PROGRAMS)
+    assert not up.problems
+    assert [s["Role"] for s in up.staff][:2] == ["Teacher (Casual)", "Teacher (Ongoing)"]
+    ch = wup.upload_changes(up, st_, alloc().iloc[0:0])
+    ids = dict(zip(st_["Staff"], st_["ID"]))
+    # both matched although the file writes them first name first; the name on file stays
+    assert ch.staff_updates[ids["Al Aabed, Mr Abdullah"]] == {
+        "Role": "Teacher (Casual)", "Notes": "On leave AB2; Missing from 2026 list"}
+    assert ch.staff_updates[ids["Welsh-Burke, Nicola"]] == {"Home discipline": "Academic Success"}
+    assert ch.matched[ids["Al Aabed, Mr Abdullah"]] == "Abdullah Al Aabed"
+    # a different spelling is added, but flagged; the repeated row is skipped
+    assert [n["Staff"] for n in ch.new_staff] == ["Sabah Al Khazaaly", "Elisha Barrett"]
+    assert "Al Kazaaly, Sabah" in ch.check[0]
+    assert rows(ch.problems) == ["Staff row 6"]
+
+
+def test_a_name_that_could_be_two_people_is_skipped():
+    st_ = staff({"Staff": "Al Aabed, Abdullah"}, {"Staff": "Aabed, Abdullah"})
+    up = wup.parse_upload(directory_list([("Business", "Abdullah Al Aabed", "Teacher", "", "", "")]), PROGRAMS)
+    ch = wup.upload_changes(up, st_, alloc().iloc[0:0])
+    assert not ch.new_staff and not ch.staff_updates and "could be any of" in ch.problems[0]

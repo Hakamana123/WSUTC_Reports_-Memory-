@@ -91,8 +91,15 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   **Skills** (short tags, e.g. `Marketing; Statistics`); one row per
   person. The profile can also be set on their People tab. **Upload staff and teaching from Excel** (`workload_upload.py`): a
   template with Staff and Teaching sheets and dropdowns; uploads are checked
-  and previewed, matched by Employee No then name, blank cells keep what's on
-  file, and a repeated teaching line updates rather than duplicates. Role sets the DI hrs/wk: Teacher (Ongoing) 16, Subject Coordinator
+  and previewed, matched by Employee No then name in either order
+  (`workload_import.person_keys`: "Abdullah Al Aabed" = "Al Aabed, Mr
+  Abdullah", hyphens and titles ignored), blank cells keep what's on file,
+  notes are added to rather than replaced, and a repeated teaching line
+  updates rather than duplicates. A name that could be two people on file is
+  skipped; a new one that looks like someone on file is listed to check.
+  Other layouts work if the sheet's name starts with *Staff* and it has Name,
+  Role and Program columns (roles such as *Sessional teacher* → Teacher
+  (Casual), *Teacher* → Teacher (Ongoing)). Role sets the DI hrs/wk: Teacher (Ongoing) 16, Subject Coordinator
   10, Program Coordinator 6, Associate Director 0, Teacher (Casual) no
   target. All in `workload_config.ROLES`.
 - **Calendar** — each block of the year: start date and teaching weeks.

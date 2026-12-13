@@ -29,7 +29,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 import workload_config as cfg
 import workload_store as wstore
-from workload_import import _emp, _num, _text, name_key
+from workload_import import _emp, _num, _similar, _text, person_keys
 
 STAFF_SHEET, TEACHING_SHEET = "Staff", "Teaching"
 
@@ -40,7 +40,7 @@ STAFF_COLS = {
     "Role": ("Role", ["role"]),
     "FTE": ("FTE", ["fte"]),
     "Supervisor": ("Supervisor", ["supervisor"]),
-    "Home program": ("Home discipline", ["home"]),
+    "Home program": ("Home discipline", ["home", "program"]),
     "Active": ("Active", ["active"]),
     "Notes": ("Notes", ["note"]),
     "Campuses": ("Campuses", ["campus"]),        # where they can teach, ; between; blank = any
@@ -57,6 +57,11 @@ TEACHING_COLS = {
     "Notes": ("Notes", ["note"]),
 }
 YES, NO = "TRUE", "FALSE"
+# role names other lists use (lower case) -> ours
+ROLE_ALIASES = {
+    "sessional teacher": "Teacher (Casual)", "sessional": "Teacher (Casual)", "casual teacher": "Teacher (Casual)",
+    "casual": "Teacher (Casual)", "teacher": "Teacher (Ongoing)", "ongoing teacher": "Teacher (Ongoing)",
+}
 SESSION_RE = re.compile(r"^(\d{2}) (AUT|SPR|SUM)$")
 
 
@@ -134,7 +139,9 @@ class Upload:
 def _read_sheet(sheets: dict, wanted: str, cols: dict) -> tuple[list[dict], str | None]:
     """Rows of the sheet named `wanted` (case-insensitive) as {stored column:
     text}, plus "_row" (the Excel row number). Example rows are dropped."""
-    raw = next((df for name, df in sheets.items() if name.strip().lower() == wanted.lower()), None)
+    # the sheet with that name, else the first whose name starts with it ("Staff by program")
+    raw = next((df for name, df in sheets.items() if name.strip().lower() == wanted.lower()),
+               next((df for name, df in sheets.items() if name.strip().lower().startswith(wanted.lower())), None))
     if raw is None or raw.empty:
         return [], None
     header = [_text(h).lower() for h in raw.iloc[0]]
@@ -183,7 +190,7 @@ def parse_upload(file, programs: list[str]) -> Upload:
             up.problems.append(f"{where}: no name — skipped.")
             continue
         if r.get("Role"):
-            role = _pick(r["Role"], cfg.STAFF_ROLES)
+            role = _pick(r["Role"], cfg.STAFF_ROLES) or ROLE_ALIASES.get(r["Role"].strip().lower())
             if role is None:
                 up.problems.append(f"{where} ({r['Staff']}): unknown role '{r['Role']}' — skipped. "
                                    f"Use one of: {', '.join(cfg.STAFF_ROLES)}.")
@@ -257,6 +264,8 @@ class Changes:
     new_teaching: list[dict] = field(default_factory=list)
     teaching_updates: dict[str, dict] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
+    matched: dict[str, str] = field(default_factory=dict)          # ID -> the name as the file wrote it
+    check: list[str] = field(default_factory=list)                 # new, but like someone on file
 
     @property
     def count(self) -> int:
@@ -264,36 +273,74 @@ class Changes:
 
 
 def upload_changes(up: Upload, staff: pd.DataFrame, allocations: pd.DataFrame) -> Changes:
-    """What applying `up` would add and change. Not saved."""
+    """What applying `up` would add and change. Not saved. People are matched
+    by Employee No, then by name in either order ("Abdullah Al Aabed" is "Al
+    Aabed, Mr Abdullah"), so nobody is added twice; a new name that looks
+    like someone on file is listed in `check`."""
     ch = Changes()
     by_emp = {_emp(e): i for i, e in zip(staff["ID"], staff["Employee No"]) if _emp(e)}
-    by_key = {name_key(n): i for i, n in zip(staff["ID"], staff["Staff"]) if n}
+    by_key: dict[tuple[str, str], set[str]] = {}
+    name_by_id = dict(zip(staff["ID"], staff["Staff"]))
+
+    def index(name: str, sid: str) -> None:
+        for k in person_keys(name):
+            by_key.setdefault(k, set()).add(sid)
+
+    for sid, n in name_by_id.items():
+        if n:
+            index(n, sid)
+
+    def find(name: str) -> set[str]:
+        return set().union(*(by_key.get(k, set()) for k in person_keys(name)))
+
     rows = staff.set_index("ID")
-    name_of: dict[tuple[str, str], str] = {name_key(n): n for n in staff["Staff"] if n}
     staff_cols = [c for c, _ in STAFF_COLS.values()]
+    new_ids: set[str] = set()
 
     for r in up.staff:
-        sid = by_emp.get(r.get("Employee No", "")) or by_key.get(name_key(r["Staff"]))
+        hits = {by_emp[r["Employee No"]]} if by_emp.get(r.get("Employee No", "")) else find(r["Staff"])
+        if len(hits) > 1:
+            ch.problems.append(f"Staff row {r['_row']}: '{r['Staff']}' could be any of "
+                               + ", ".join(sorted(name_by_id[h] for h in hits)) + " — skipped. Add their "
+                               "Employee No to tell them apart.")
+            continue
+        sid = next(iter(hits), None)
+        if sid in new_ids:
+            ch.problems.append(f"Staff row {r['_row']}: '{r['Staff']}' is already in the file — skipped.")
+            continue
         if sid is None:
             row = {"ID": wstore.new_id(), "Role": cfg.DEFAULT_ROLE, "FTE": "1", "Active": YES,
                    **{c: r[c] for c in staff_cols if r.get(c)}}
+            look = sorted({n for n in name_by_id.values() if n and any(
+                _similar(a, b) for a in person_keys(row["Staff"]) for b in person_keys(n))})
+            if look:
+                ch.check.append(f"{row['Staff']} (new) looks like {', '.join(look)} — if it's the same person, "
+                                "fix the spelling in one place first.")
             ch.new_staff.append(row)
-            by_key[name_key(row["Staff"])] = row["ID"]
+            new_ids.add(row["ID"])
+            name_by_id[row["ID"]] = row["Staff"]
+            index(row["Staff"], row["ID"])
             if row.get("Employee No"):
                 by_emp[row["Employee No"]] = row["ID"]
-            name_of[name_key(row["Staff"])] = row["Staff"]
             continue
         cur = rows.loc[sid]
-        # the name on file stays (it's what teaching and plans are linked by)
-        upd = {c: r[c] for c in staff_cols if c != "Staff" and r.get(c) and str(cur[c]) != r[c]}
+        if r["Staff"] != cur["Staff"]:
+            ch.matched[sid] = r["Staff"]
+        # the name on file stays (it's what teaching and plans are linked by); notes are added to, not replaced
+        upd = {c: r[c] for c in staff_cols if c not in ("Staff", "Notes") and r.get(c) and str(cur[c]) != r[c]}
+        note, had = r.get("Notes", "").strip(), str(cur["Notes"]).strip()
+        if note and note.lower() not in had.lower():
+            upd["Notes"] = f"{had}; {note}" if had else note
         if upd:
             ch.staff_updates[sid] = {**ch.staff_updates.get(sid, {}), **upd}
+        new_ids.add(sid)
 
     existing = {(a["Staff"], a["Session"], str(a["Block"]).strip() or cfg.ALL_BLOCKS, a["Subject"].strip().lower()): a
                 for a in allocations.to_dict("records")}
     teach_cols = [c for c, _ in TEACHING_COLS.values() if c != "Staff"]
     for r in up.teaching:
-        name = name_of.get(name_key(r["Staff"]))
+        hits = find(r["Staff"])
+        name = name_by_id[next(iter(hits))] if len(hits) == 1 else None
         if name is None:
             ch.problems.append(f"Teaching row {r['_row']}: '{r['Staff']}' isn't on the staff list or the Staff "
                                "sheet — skipped.")
