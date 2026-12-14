@@ -970,7 +970,8 @@ with tab_dash:
                     x=alt.X("max_x:Q"), y=y, text="Label:N",
                 ).transform_calculate(max_x="max(datum.Hours, isValid(datum.Allow) ? datum.Allow : 0)")
                 _legend(("", [(b, c) for b, c in cfg.BAND_COLOURS.items()] + [("Allowance", "#8a8a8a")]))
-                st.altair_chart((bars + ticks + labels_).properties(height=28 * len(ch) + 30),
+                # 28 px a person: a whole-chart height let Streamlit squash two or three rows into one
+                st.altair_chart((bars + ticks + labels_).properties(height=alt.Step(28)),
                                 use_container_width=True)
                 with st.expander("As a table, with each person's year", icon=":material/table_chart:"):
                     st.dataframe(
