@@ -146,10 +146,17 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   best match first, with their campuses and available slots; tick and *Add
   as Approved / Interested*. The subject's skills are set right there or in
   the Subject list. **Subject list**: code, name, programs (`;`-separated, or *All
-  diplomas*), type, active. *Add The College's published electives* fills
-  in the 25 electives from The College's Elective Subjects Guide
-  (`workload_subjects.SEED`); core subjects aren't published, so each
-  program coordinator adds theirs. With one **Program** picked at the top it
+  diplomas*), type, active. *Load The College's subject list* previews,
+  then fills in, the 60 subjects in `workload_subjects.catalogue()`: each
+  program's core subjects (7188–7198 diplomas, UPP Nursing/Health, UPP
+  Applied Policing; GEDU1001 in every diploma; the prep subjects GEDU0016
+  and GEDU0017 left out, as they aren't workload), and the electives from
+  the Elective Subjects Guide (`SEED`) that aren't core anywhere. A core
+  subject that's also an elective belongs to its core program(s), noted as
+  an elective. Subjects already there get the list's name, type and
+  programs (programs a coordinator added stay; notes are kept). *All
+  diplomas* electives aren't offered to UPP and Enabling programs
+  (`workload_config.NOT_DIPLOMAS`). With one **Program** picked at the top it
   becomes *that program's subjects*: **Add subjects to** it from the list
   (shared, not copied: the program is added to the subject's Programs) or
   by typing or pasting `CODE Name` lines (two columns from Excel work);

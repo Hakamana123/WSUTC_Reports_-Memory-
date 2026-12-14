@@ -114,7 +114,11 @@ DISCIPLINES: list[str] = [
     "Science",
     "Social Sciences",
     "Sport",
+    "UPP Applied Policing",
+    "UPP Nursing/Health",
 ]
+# Programs that aren't diplomas: electives open to all diplomas aren't theirs.
+NOT_DIPLOMAS = {"Enabling Programs", "UPP Applied Policing", "UPP Nursing/Health"}
 
 # --- Year plan ---------------------------------------------------------------
 # One row per person per year: a target that overrides role × FTE × 36 (part-

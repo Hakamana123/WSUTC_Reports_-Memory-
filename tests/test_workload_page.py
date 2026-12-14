@@ -141,3 +141,18 @@ def test_timetable_adds_classes_at_several_times_with_parallel_groups(monkeypatc
     cls_opts = next(s for s in at.selectbox if s.label == "Class").options
     assert any("class 2" in o for o in cls_opts)
     assert next(m for m in at.multiselect if m.label == "Days and times").value == []
+
+
+def test_loading_the_colleges_subject_list(monkeypatch):
+    monkeypatch.setenv("WL_HARNESS_DATA", "staff")
+    at = AppTest.from_file(HARNESS, default_timeout=60)
+    at.run()
+    next(b for b in at.button if b.label == "Load the subject list").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert len(at.session_state["wl_data"]["wl_subjects"]) == 60
+    next(m for m in at.multiselect if m.label == "Program").set_value(["UPP Applied Policing"]).run()
+    opts = next(s for s in at.selectbox if s.label == "Subject").options
+    assert sorted(o[:8] for o in opts) == ["GEDU0018", "LANG0054"]          # UPP isn't a diploma: no electives
+    next(m for m in at.multiselect if m.label == "Program").set_value(["Science"]).run()
+    opts = next(s for s in at.selectbox if s.label == "Subject").options
+    assert len(opts) == 6 + 3 and any(o.startswith("BEHV2017") for o in opts)   # core + GEDU1001 + electives

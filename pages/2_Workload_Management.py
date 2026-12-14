@@ -2185,8 +2185,8 @@ with tab_subj:
         "Availability, campuses and hours are for the block you pick. Nothing is saved until you press Save.",
     )
     if not subj_labels:
-        st.info("No subjects yet. Add them under **Subject list** below — or add The College's published "
-                "electives with one click.", icon=":material/menu_book:")
+        st.info("No subjects yet. Under **Subject list** below, load The College's subject list with one click.",
+                icon=":material/menu_book:")
     else:
         sp_code = bar_subject
         sp_cas = st.toggle("Sessionals only", value=True, key="sp_cas")
@@ -2357,15 +2357,36 @@ with tab_subj:
         st.info("**Program coordinators:** pick your program under **Program** at the top to add your subjects "
                 "and manage them. A subject in several programs is one row, shared.",
                 icon=":material/arrow_upward:")
-        seed = wsub.seed_rows(subj_df)
-        if seed:
-            c1, c2 = st.columns([2, 3], vertical_alignment="center")
-            if c1.button(f"Add The College's published electives ({len(seed)})", icon=":material/download:"):
-                _add_rows(SUBJECTS, [{"ID": wstore.new_id(), **r} for r in seed])
-                st.toast(f"{len(seed)} subjects added — press Save to keep them.")
-                st.rerun()
-            c2.caption("From The College's Elective Subjects Guide (westernsydney.edu.au). Core subjects aren't "
-                       "published: each program coordinator adds theirs.")
+        cat_new, cat_upd, cat_extra = wsub.catalogue_changes(subj_df)
+        if cat_new or cat_upd:
+            n_cat = len(wsub.catalogue())
+            with st.expander(f"Load The College's subject list · {len(cat_new)} new, {len(cat_upd)} to update",
+                             icon=":material/download:", expanded=subj_df.empty):
+                st.caption(
+                    f"{n_cat} subjects: each program's core subjects (7188–7198 diplomas, UPP Nursing/Health, UPP "
+                    "Applied Policing), GEDU1001 in every diploma, and the electives that aren't core anywhere. "
+                    "A subject in several programs is one row. The prep subjects GEDU0016 and GEDU0017 are left "
+                    "out. Subjects already here get the list's name, type and programs; programs a coordinator "
+                    "added stay, and notes are kept.")
+                if cat_new:
+                    st.markdown(f"**New** · {len(cat_new)}")
+                    st.dataframe(pd.DataFrame(cat_new)[["Code", "Subject", "Programs", "Type", "Notes"]],
+                                 hide_index=True, use_container_width=True, height=min(38 + 35 * len(cat_new), 320))
+                if cat_upd:
+                    by_id = subj_df.set_index("ID")
+                    st.markdown(f"**Updated** · {len(cat_upd)}")
+                    st.dataframe(pd.DataFrame([
+                        {"Code": by_id.at[i, "Code"], "Change": c, "Now": by_id.at[i, c], "Becomes": v}
+                        for i, ch_ in cat_upd.items() for c, v in ch_.items()]),
+                        hide_index=True, use_container_width=True)
+                if cat_extra:
+                    st.caption("Here but not in The College's list (left as they are): " + ", ".join(cat_extra))
+                if st.button("Load the subject list", icon=":material/download:", type="primary"):
+                    _update_rows(SUBJECTS, cat_upd)
+                    _add_rows(SUBJECTS, [{"ID": wstore.new_id(), **r} for r in cat_new])
+                    _bump()
+                    st.toast(f"{len(cat_new)} added, {len(cat_upd)} updated — press Save to keep them.")
+                    st.rerun()
         # .astype(bool): on an empty table the mask would be an empty list of columns
         sl_vis = subj_df if not disc_filter else subj_df[subj_df["Programs"].map(
             lambda v: any(wsub.in_program(v, p_) for p_ in disc_filter)).astype(bool)]

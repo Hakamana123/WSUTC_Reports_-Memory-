@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 
+import workload_config as cfg
 import workload_store as wstore
 import workload_subjects as ws
 from workload_store import POOL, SUBJECTS
@@ -175,3 +176,47 @@ def test_program_codes_are_its_own_shared_and_all_diploma_subjects():
                              "Programs": ["Business; Arts", "Arts", "All diplomas", "Science"]})
     assert ws.program_codes(subjects, ["Arts"]) == {"BUSM1045", "ARTS1001", "BEHV2017"}
     assert ws.program_codes(subjects, ["Business", "Science"]) == {"BUSM1045", "BEHV2017", "SCIE1000"}
+
+
+def test_the_colleges_subject_list():
+    cat = {r["Code"]: r for r in ws.catalogue()}
+    assert len(cat) == 60 and "GEDU0016" not in cat and "GEDU0017" not in cat    # prep left out
+    assert ws.programs_of(cat["GEDU1001"]["Programs"]) == ws.DIPLOMAS            # commas in names survive
+    assert ws.programs_of(cat["BUSM1045"]["Programs"]) == [
+        "Business", "Information and Communication Technology", "Creative Industries and Communications"]
+    assert cat["GEDU0018"]["Programs"] == cat["LANG0054"]["Programs"] == "UPP Applied Policing"
+    assert sum(r["Programs"] == "UPP Nursing/Health" for r in cat.values()) == 8
+    # core somewhere → its programs, noted as an elective too; not core anywhere → the elective guide's
+    assert cat["BIOS1040"]["Programs"] == "Science" and "Block 3 elective" in cat["BIOS1040"]["Notes"]
+    assert cat["BEHV2017"]["Programs"] == ws.ALL_PROGRAMS and cat["BEHV2017"]["Type"] == "Elective"
+    assert cat["SPRT1010"]["Programs"] == "Business"
+    for r in cat.values():
+        for p in ws.programs_of(r["Programs"]):
+            assert p == ws.ALL_PROGRAMS or p in cfg.DISCIPLINES, p
+
+
+def test_loading_the_list_over_existing_subjects():
+    subjects = pd.DataFrame([
+        {"ID": "a", "Code": "BIOS1040", "Subject": "Natural Science", "Programs": "All diplomas", "Type": "Elective",
+         "Active": "TRUE", "Notes": "Block 3 elective"},                    # from the old elective seed
+        {"ID": "b", "Code": "busm1045", "Subject": "Creative Enterprises", "Programs": "Business; Sport",
+         "Type": "Core", "Active": "TRUE", "Notes": ""},                    # a coordinator added Sport
+        {"ID": "c", "Code": "XYZW1000", "Subject": "Something else", "Programs": "Arts", "Type": "Core",
+         "Active": "TRUE", "Notes": ""}])
+    new, upd, extra = ws.catalogue_changes(subjects)
+    assert len(new) == 58 and extra == ["XYZW1000"]
+    assert upd["a"] == {"Type": "Core", "Programs": "Science"}            # notes kept
+    assert upd["b"]["Programs"] == ("Business; Information and Communication Technology; "
+                                    "Creative Industries and Communications; Sport")
+    assert upd["b"]["Subject"] == "Creative Enterprises and Information Technologies"
+    loaded = pd.concat([subjects, pd.DataFrame(new).assign(ID=[f"n{i}" for i in range(len(new))])])
+    for i, ch in upd.items():
+        for c, v in ch.items():
+            loaded.loc[loaded["ID"] == i, c] = v
+    assert ws.catalogue_changes(loaded)[:2] == ([], {})                    # loading twice changes nothing
+
+
+def test_all_diploma_electives_are_not_upp_subjects():
+    assert ws.in_program("All diplomas", "Science")
+    assert not ws.in_program("All diplomas", "UPP Applied Policing")
+    assert ws.in_program("UPP Applied Policing", "UPP Applied Policing")
