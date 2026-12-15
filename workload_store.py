@@ -86,7 +86,8 @@ AVAILABILITY = Table(
 )
 CLASSES = Table(
     "wl_classes",
-    ["Staff", "Session", "Block", "Day", "Time", "Campus", "Discipline", "Subject", "DI hrs/wk", "Notes"],
+    # Ref: the meeting's code in the College's class list (workload_classlist), blank for classes added here
+    ["Staff", "Session", "Block", "Day", "Time", "Campus", "Discipline", "Subject", "DI hrs/wk", "Notes", "Ref"],
     ("Subject", "Session", "Block", "Day", "Time"),
 )
 SUBJECTS = Table("wl_subjects", ["Code", "Subject", "Programs", "Skills", "Type", "Active", "Notes"], ("Code",))
@@ -182,39 +183,38 @@ def save(
     Rows not named are taken from the current tab, so a concurrent save by
     another supervisor to other rows isn't clobbered."""
     cols = table.all_columns
-    current = load(backend, table).set_index("ID", drop=False)
-    edited = edited.reindex(columns=cols, fill_value="").set_index("ID", drop=False)
+    # rows as dicts by ID, in the tab's order: thousands of new rows (a class list) in one go, not one by one
+    current = load(backend, table).reindex(columns=cols, fill_value="")
+    rows_now = dict(zip(current["ID"], current.to_dict("records")))
+    ed = edited.reindex(columns=cols, fill_value="").fillna("").astype(str)
+    ed_rows = dict(zip(ed["ID"], ed.to_dict("records")))
     stamp = _now()
     log: list[list[str]] = []
     removed_ids = set(removed_ids)
 
     for key in changed_ids:
-        if key in removed_ids or key not in edited.index:
+        if key in removed_ids or key not in ed_rows:
             continue
-        new = edited.loc[key, cols].fillna("").astype(str).copy()
-        new["last_saved_by"] = by
-        new["last_saved_at"] = stamp
+        new = {**ed_rows[key], "last_saved_by": by, "last_saved_at": stamp}
         label = row_label(table, new)
-        if key in current.index:
-            old = current.loc[key, cols]
+        if key in rows_now:
+            old = rows_now[key]
             diffs = [c for c in table.columns if str(old[c]) != str(new[c])]
             if not diffs:
                 continue
             log += [[stamp, by, table.name, key, label, "edited", c, str(old[c]), str(new[c])] for c in diffs]
-            current.loc[key, cols] = new.values
         else:
             log.append([stamp, by, table.name, key, label, "added", "", "", ""])
-            current.loc[key] = new[cols]
+        rows_now[key] = new
 
     for key in removed_ids:
-        if key in current.index:
-            old = current.loc[key]
+        if key in rows_now:
+            old = rows_now.pop(key)
             snapshot = "; ".join(f"{c}={old[c]}" for c in table.columns if str(old[c]))
             log.append([stamp, by, table.name, key, row_label(table, old), "removed", "", snapshot, ""])
-            current = current.drop(index=key)
 
-    out = current.reset_index(drop=True)
-    backend.write_all(cols, out.reindex(columns=cols, fill_value="").fillna("").astype(str).values.tolist())
+    out = pd.DataFrame(list(rows_now.values()), columns=cols).fillna("").astype(str)
+    backend.write_all(cols, out.values.tolist())
     if log:
         existing = log_backend.read_records()
         rows = [[str(r.get(c, "")) for c in LOG_COLUMNS] for r in existing]

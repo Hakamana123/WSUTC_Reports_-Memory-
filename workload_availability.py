@@ -77,6 +77,30 @@ def responses(availability: pd.DataFrame, session: str, staff=None,
     return rows.sort_values("Staff").reset_index(drop=True), dupes
 
 
+def elsewhere(availability: pd.DataFrame, session: str, block: str | None = None) -> dict[str, list[str]]:
+    """Where else each person has ticked availability, for people with none
+    that applies to `session` (and `block`): {name: ["26 AUT", "26 SUM
+    block 2", ...]}. So a timetable can say "availability only for 26 AUT"
+    rather than "none entered" when it was put in under another session,
+    block or year."""
+    if availability.empty:
+        return {}
+    rows = availability[availability["Staff"].astype(str).str.strip() != ""]
+    slots = [s for s in SLOTS if s in rows]
+    any_tick = rows[slots].apply(lambda c: c.map(ticked)).any(axis=1) if slots else pd.Series(False, rows.index)
+    rows = rows[any_tick]
+    blocks = rows["Block"].map(block_of) if "Block" in rows else pd.Series(ALL, rows.index)
+    here = (rows["Session"] == session) & blocks.isin([ALL] if block in (None, ALL) else [ALL, str(block)])
+    covered = set(rows.loc[here, "Staff"])
+    out: dict[str, list[str]] = {}
+    for name, ses, blk in zip(rows["Staff"], rows["Session"], blocks):
+        if name not in covered:
+            when = str(ses) if blk == ALL else f"{ses} block {blk}"
+            if when not in out.setdefault(name, []):
+                out[name].append(when)
+    return out
+
+
 def with_profile_campuses(resp: pd.DataFrame, staff: pd.DataFrame) -> pd.DataFrame:
     """`responses` with each person's campuses for the session: the ones
     their availability names, else their profile's (the Staff tab's

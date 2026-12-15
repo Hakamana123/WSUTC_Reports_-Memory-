@@ -117,6 +117,15 @@ DISCIPLINES: list[str] = [
     "UPP Applied Policing",
     "UPP Nursing/Health",
 ]
+# The College's program codes, as the class list from timetabling names its
+# tabs (Program column): 7188–7199 diplomas, then the UPP programs.
+PROGRAM_CODES: dict[str, str] = {
+    "7188": "Culture, Society and Justice", "7189": "Health Science", "7190": "Business",
+    "7191": "Information and Communication Technology", "7192": "Building Design and Construction",
+    "7193": "Engineering Studies", "7194": "Creative Industries and Communications", "7195": "Arts",
+    "7196": "Science", "7197": "Education Studies", "7198": "Social Sciences", "7199": "Sport",
+    "9031": "UPP Nursing/Health", "9034": "UPP Applied Policing",
+}
 # Programs that aren't diplomas: electives open to all diplomas aren't theirs.
 NOT_DIPLOMAS = {"Enabling Programs", "UPP Applied Policing", "UPP Nursing/Health"}
 
@@ -200,7 +209,8 @@ AVAILABILITY_BLOCKS: list[str] = ["All", "1", "2", "3", "4"]
 # Where The College's classes run (anything else already in the Sheet is
 # offered as well). Availability can name the campuses someone teaches at;
 # blank = any.
-CAMPUSES: list[str] = ["Parramatta", "Kingswood", "Bankstown", "Campbelltown", "Liverpool"]
+# Online is a campus of its own (Business and UPP Applied Policing run classes there).
+CAMPUSES: list[str] = ["Parramatta", "Kingswood", "Bankstown", "Campbelltown", "Liverpool", "Online"]
 
 # A class is one slot a week, so one class = this many DI hrs/wk unless its
 # row says otherwise. Several classes can share a slot, each with its own

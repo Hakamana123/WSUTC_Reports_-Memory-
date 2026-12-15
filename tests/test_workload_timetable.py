@@ -91,3 +91,14 @@ def test_a_programs_classes_and_the_grid_for_them():
     resp, _ = av.responses(avail(("Ana", [MON_AM], "")), S, block="1")
     g = tt.slot_grid(c, resp, ["Ana"], None, shown=c[mask]).set_index(["Day", "Period"])
     assert g.loc[("Tue", "8-11am"), "Classes"] == 0 and g.loc[("Mon", "8-11am"), "Classes"] == 1
+
+
+def test_where_else_someone_entered_availability():
+    import workload_availability as wavail
+    av = pd.DataFrame([
+        {"Staff": "Bo", "Session": "27 SUM", "Block": "2", "Mon 8-11am": "TRUE"},
+        {"Staff": "Bo", "Session": "27 AUT", "Block": "All", "Mon 8-11am": "TRUE"},
+        {"Staff": "Cy", "Session": "27 SUM", "Block": "All", "Mon 8-11am": "TRUE"},
+        {"Staff": "Di", "Session": "27 AUT", "Block": "All", "Mon 8-11am": "FALSE"}])   # nothing ticked
+    assert wavail.elsewhere(av, "27 SUM", "1") == {"Bo": ["27 SUM block 2", "27 AUT"]}
+    assert wavail.elsewhere(av, "27 SUM", "2") == {}

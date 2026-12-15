@@ -63,13 +63,14 @@ SEED: list[tuple[str, str, str, str, str]] = [
      "Business students only; recommended for Sport Management"),
 ]
 
-# The College's subjects by program (7188–7198 diplomas, 9031 UPP
-# Nursing/Health, UPP Applied Policing), as given by the College in Dec 2026.
+# The College's subjects by program (7188–7199 diplomas, 9031 UPP
+# Nursing/Health, 9034 UPP Applied Policing), as given by the College in Dec
+# 2026; Sport (7199) from the 27 AUT class list.
 # The prep subjects GEDU0016 and GEDU0017, shared by the diplomas, are left
 # out: they aren't part of the workload.
 DIPLOMAS = ["Culture, Society and Justice", "Health Science", "Business", "Information and Communication Technology",
             "Building Design and Construction", "Engineering Studies", "Creative Industries and Communications",
-            "Arts", "Science", "Education Studies", "Social Sciences"]
+            "Arts", "Science", "Education Studies", "Social Sciences", "Sport"]
 _CORE: dict[str, list[tuple[str, str]]] = {
     "Culture, Society and Justice": [
         ("GEDU1002", "Core Foundations and Key Ideas"), ("CULT1028", "Introduction to Criminology and Justice"),
@@ -121,6 +122,10 @@ _CORE: dict[str, list[tuple[str, str]]] = {
         ("HUMN1068", "Intersectionality: Identity, Diversity and Difference"),
         ("HUMN1070", "Indigenous Australia: People, Places and Philosophies"),
         ("HUMN1069", "Human Rights and Community Action")],
+    # Diploma in Sport (7199), new for 2027: its Autumn subjects, from the 27 AUT class list
+    "Sport": [
+        ("HLTH1031", "Exercise Science Practice"), ("HLTH1032", "Exercise and Health Assessments"),
+        ("HLTH1033", "Foundation of Exercise Prescription")],
     "UPP Nursing/Health": [
         ("LANG0051", "Communication Skills for Health Science 1"), ("NATS0002", "Academic Skills for Health Science"),
         ("BEHV0008", "Psychological Foundations of Health"), ("HLTH0002", "Health Care Environments"),

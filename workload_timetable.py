@@ -116,15 +116,16 @@ def of_subject(classes: pd.DataFrame, code: str) -> pd.DataFrame:
 
 
 def free_for_subject(block_classes: pd.DataFrame, resp: pd.DataFrame, staff: list[str], quals: dict,
-                     campus: str | None) -> dict[tuple[str, str], int]:
-    """{(day, period): how many people who can teach the subject (`quals`)
-    are free then at `campus`} — to pick a slot for a new class."""
-    able = [n for n in staff if n in quals]
+                     campus: str | None) -> dict[tuple[str, str], tuple[int, int]]:
+    """{(day, period): (how many of `staff` are free then at `campus`, how
+    many of those are on the subject's list (`quals`))} — to pick a slot for
+    a new class."""
     out = {}
     for d in DAYS:
         for p in PERIODS:
-            ppl = slot_people(block_classes, resp, able, d, p, campus)
-            out[(d, p)] = int((ppl["Status"] == AVAILABLE).sum())
+            ppl = slot_people(block_classes, resp, staff, d, p, campus)
+            free = ppl.loc[ppl["Status"] == AVAILABLE, "Staff"]
+            out[(d, p)] = (len(free), int(free.isin(list(quals)).sum()))
     return out
 
 

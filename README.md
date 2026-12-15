@@ -23,6 +23,7 @@ Axes* (Koh & Roffey, Sept 2026).
 | `workload_upload.py` — bulk staff / teaching upload from Excel | done |
 | `workload_availability.py` — teaching availability and slot coverage | done |
 | `workload_timetable.py` — classes in block × day × time slots, who's free to teach them | done |
+| `workload_classlist.py` — the College's class list from timetabling, read into Timetable classes | done |
 | `workload_subjects.py` — the subject list and who can teach each subject (the teaching pool) | done |
 | `pages/2_Workload_Management.py` — supervisor dashboard and editors | live |
 
@@ -117,18 +118,38 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
 - **Calendar** — each block of the year: start date and teaching weeks.
   Hours = DI hrs/wk × these weeks; "to date" counts the weeks passed.
 - **Timetable** — the main place teaching is entered, one block at a time
-  (SU2, AB1–4, SB1–4, SU1 — it opens on the current or next block). Two
-  views:
+  (SU2, AB1–4, SB1–4, SU1 — it opens on the current or next block).
+  **Load the College's class list** takes the workbook timetabling sends
+  before each session (e.g. *Subject List - Autumn Blocks - 2027*: a tab per
+  program code, `workload_config.PROGRAM_CODES`, a row per class meeting)
+  and previews, then adds, every meeting as a class: its block (AB1 → 27
+  AUT block 1, the year from the subject code), day, the time period its
+  start falls in (a 9:00 lab → 8-11am; the real times, room and class size
+  go in Notes), campus (Bankstown City → Bankstown, PC - Macquarie St →
+  Parramatta, CA → Campbelltown, Online), program and subject. DI hrs/wk =
+  the meeting's hours × its teaching weeks ÷ the block's weeks, so a group
+  meeting three times a week for 4, 4 and 3 weeks counts 33 h. Each class
+  keeps the meeting's code in a hidden **Ref** column, so a newer list
+  updates its classes (keeping their teachers) instead of adding them again,
+  and can remove the ones it no longer has. The meetings of one group (WK
+  01-P1, P2, P3) have one teacher: the Timetable shows a group as one class
+  and assigns it to all its meetings, free only if free at every one.
+  Two views:
   - **By subject** (the default, for program coordinators): the
     program's subjects with their class and needs-a-teacher counts; pick
     one (there or under Subject at the top), then **1 · Add a class** —
-    campus, one or more days and times (each shows how many people who can
-    teach the subject are free then), how many parallel classes at each
+    campus, one or more days and times (each shows how many people are free
+    then, and how many of those are on the subject's list), how many parallel classes at each
     time (e.g. two tutorial groups: each its own class, numbered class 1,
     class 2), optional teacher (one class at each time, not where they're
     already teaching), program — and
     **2 · Assign a teacher** to each of its classes, with people free then
     and Approved / Interested / Taught before for the subject listed first.
+    Anyone who entered availability for the block is offered, whatever the
+    filters at the top. Someone not free says why: not available, teaching
+    then, available at another campus (named), or "availability only for
+    27 AUT" when theirs was entered under another session, block or year
+    (`workload_availability.elsewhere`).
     Its classes are listed below, with an editor to change or remove them.
   - **Week grid**: a Mon–Fri × time-slot grid shows each slot's classes, how many need a
   teacher (crimson) and how many people are **free**: available then
@@ -140,7 +161,9 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   a week, `workload_config.CLASS_HOURS` (3) DI hrs/wk for its block, unless
   its row says otherwise; assigned classes count in the workload
   everywhere. Campuses are `workload_config.CAMPUSES`: Parramatta, Kingswood,
-  Bankstown, Campbelltown and Liverpool.
+  Bankstown, Campbelltown, Liverpool and Online (Business and UPP Applied
+  Policing run classes online; someone teaching them names Online among
+  their campuses, or leaves campuses blank for any).
 - **Subjects** — **Sessional pool**: pick a subject (optionally narrowed
   by program) to list everyone who can teach it — **Approved**,
   **Interested** (both set here or on People) or **Taught before** (any
@@ -154,8 +177,8 @@ Calendar uses the known block dates in `workload_config.BLOCK_DATES`.
   as Approved / Interested*. The subject's skills are set right there or in
   the Subject list. **Subject list**: code, name, programs (`;`-separated, or *All
   diplomas*), type, active. *Load The College's subject list* previews,
-  then fills in, the 60 subjects in `workload_subjects.catalogue()`: each
-  program's core subjects (7188–7198 diplomas, UPP Nursing/Health, UPP
+  then fills in, the 63 subjects in `workload_subjects.catalogue()`: each
+  program's core subjects (7188–7199 diplomas, Sport (7199) new for 2027, UPP Nursing/Health, UPP
   Applied Policing; GEDU1001 in every diploma; the prep subjects GEDU0016
   and GEDU0017 left out, as they aren't workload), and the electives from
   the Elective Subjects Guide (`SEED`) that aren't core anywhere. A core

@@ -180,7 +180,7 @@ def test_program_codes_are_its_own_shared_and_all_diploma_subjects():
 
 def test_the_colleges_subject_list():
     cat = {r["Code"]: r for r in ws.catalogue()}
-    assert len(cat) == 60 and "GEDU0016" not in cat and "GEDU0017" not in cat    # prep left out
+    assert len(cat) == 63 and "GEDU0016" not in cat and "GEDU0017" not in cat    # prep left out
     assert ws.programs_of(cat["GEDU1001"]["Programs"]) == ws.DIPLOMAS            # commas in names survive
     assert ws.programs_of(cat["BUSM1045"]["Programs"]) == [
         "Business", "Information and Communication Technology", "Creative Industries and Communications"]
@@ -204,7 +204,7 @@ def test_loading_the_list_over_existing_subjects():
         {"ID": "c", "Code": "XYZW1000", "Subject": "Something else", "Programs": "Arts", "Type": "Core",
          "Active": "TRUE", "Notes": ""}])
     new, upd, extra = ws.catalogue_changes(subjects)
-    assert len(new) == 58 and extra == ["XYZW1000"]
+    assert len(new) == 61 and extra == ["XYZW1000"]
     assert upd["a"] == {"Type": "Core", "Programs": "Science"}            # notes kept
     assert upd["b"]["Programs"] == ("Business; Information and Communication Technology; "
                                     "Creative Industries and Communications; Sport")

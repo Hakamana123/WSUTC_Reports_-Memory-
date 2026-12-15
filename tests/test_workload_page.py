@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 AppTest = pytest.importorskip("streamlit.testing.v1").AppTest
@@ -149,7 +150,7 @@ def test_loading_the_colleges_subject_list(monkeypatch):
     at.run()
     next(b for b in at.button if b.label == "Load the subject list").click().run()
     assert not at.exception, [e.message for e in at.exception]
-    assert len(at.session_state["wl_data"]["wl_subjects"]) == 60
+    assert len(at.session_state["wl_data"]["wl_subjects"]) == 63
     next(m for m in at.multiselect if m.label == "Program").set_value(["UPP Applied Policing"]).run()
     opts = next(s for s in at.selectbox if s.label == "Subject").options
     assert sorted(o[:8] for o in opts) == ["GEDU0018", "LANG0054"]          # UPP isn't a diploma: no electives
@@ -164,3 +165,54 @@ def test_the_excel_download_is_offered(monkeypatch):
     at.run()
     assert not at.exception
     assert any(getattr(e, "label", "") == "Download as Excel" for e in at.sidebar.get("download_button"))
+
+
+def test_timetable_offers_people_by_their_availability(monkeypatch):
+    import workload_store as wstore
+    monkeypatch.setenv("WL_HARNESS_DATA", "subjects")
+    at = AppTest.from_file(HARNESS, default_timeout=60)
+    at.run()
+    next(s for s in at.selectbox if s.label == "Year").set_value("27").run()
+    next(s for s in at.selectbox if s.label == "Showing").set_value("S:SUM").run()
+    # Bo Li (not on BUSM1047's list) is free Monday 8-11am all of 27 SUM; Ana Lee only entered 27 AUT
+    av = [{"Staff": "Bo Li", "Session": "27 SUM", "Block": "All", "Mon 8-11am": "TRUE"},
+          {"Staff": "Ana Lee", "Session": "27 AUT", "Block": "All", "Mon 8-11am": "TRUE"}]
+    at.session_state["wl_data"]["wl_availability"] = pd.DataFrame(
+        [{c: {"ID": wstore.new_id(), **d}.get(c, "") for c in wstore.AVAILABILITY.all_columns} for d in av])
+    next(s for s in at.selectbox if s.label == "Subject").set_value("BUSM1047").run()
+    next(s for s in at.selectbox if s.key == "tt_s_camp_BUSM1047").set_value("Parramatta").run()
+    times = next(m for m in at.multiselect if m.label == "Days and times")
+    assert times.format_func("Mon|8-11am").endswith("· 1 free (0 on the subject list)")
+    assert times.format_func("Tue|8-11am").endswith("· 0 free")
+    times.set_value(["Mon|8-11am"]).run()
+    assert not at.exception, [e.message for e in at.exception]
+    teacher = next(s for s in at.selectbox if s.label == "Teacher (optional)")
+    assert teacher.options[1] == "Bo Li"                               # free, so first, with nothing after the name
+    assert "availability only for 27 AUT" in teacher.format_func("Ana Lee")
+
+
+def test_a_class_list_group_is_assigned_as_one(monkeypatch):
+    import workload_store as wstore
+    monkeypatch.setenv("WL_HARNESS_DATA", "subjects")
+    at = AppTest.from_file(HARNESS, default_timeout=60)
+    at.run()
+    next(s for s in at.selectbox if s.label == "Year").set_value("27").run()
+    next(s for s in at.selectbox if s.label == "Showing").set_value("S:AUT").run()
+    # group WK 01 from the College's class list, in each Autumn block: Mon, Tue, Thu 8-11am at Parramatta
+    rows = [{"ID": wstore.new_id(), "Session": "27 AUT", "Block": b, "Day": d, "Time": "8-11am",
+             "Campus": "Parramatta", "Discipline": "Business", "Subject": "BUSM1047 The World of Sport Business",
+             "DI hrs/wk": h, "Ref": f"BUSM1047_AB{b}_2027_PC_-_1 WK 01-P{n}"}
+            for b in ("1", "2", "3", "4") for n, d, h in ((1, "Mon", "3"), (2, "Tue", "3"), (3, "Thu", "2.25"))]
+    at.session_state["wl_data"]["wl_classes"] = pd.DataFrame(
+        [{c: r.get(c, "") for c in wstore.CLASSES.all_columns} for r in rows])
+    next(s for s in at.selectbox if s.label == "Subject").set_value("BUSM1047").run()
+    assert not at.exception, [e.message for e in at.exception]
+    pick = next(s for s in at.selectbox if s.label == "Class")
+    assert len(pick.options) == 1                                    # one group, not three classes
+    assert pick.options[0].startswith("Mon, Tue, Thu 8-11am · Parramatta · WK 01 · needs a teacher")
+    next(s for s in at.selectbox if s.label == "Teacher").set_value("Cas Ng").run()
+    next(b for b in at.button if b.label == "Assign").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    cls = at.session_state["wl_data"]["wl_classes"]
+    taught = cls[cls["Staff"] == "Cas Ng"]
+    assert len(taught) == 3 and taught["Block"].nunique() == 1        # the whole group, in that block only

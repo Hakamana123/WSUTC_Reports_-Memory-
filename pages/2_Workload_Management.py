@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib
+import re
 import sys
 from pathlib import Path
 
@@ -30,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import auth
 import store
 import workload_availability as wavail
+import workload_classlist as wcl
 import workload_config as cfg
 import workload_export as wexport
 import workload_rules as rules
@@ -43,7 +45,7 @@ import workload_upload as wupload
 # re-read from disk every run, but helper modules imported before the pull
 # (store.py, via IA Mapping) stay as the old code until the app is rebooted.
 # Reload them, in dependency order, so a push always takes effect here.
-for _m in (store, cfg, rules, wstore, wimport, wexport, wupload, wavail, wtt, wsub):
+for _m in (store, cfg, rules, wstore, wimport, wexport, wupload, wavail, wtt, wsub, wcl):
     importlib.reload(_m)
 
 from workload_store import (ADJUSTMENTS, ALLOCATIONS, AVAILABILITY, CALENDAR, CLASSES, PLANS, POOL,  # noqa: E402
@@ -490,6 +492,7 @@ CLASS_COLUMNS = {
         help=f"Blank = one slot, {cfg.CLASS_HOURS:g} h a week, for the block."),
     "Notes": st.column_config.TextColumn("✏️ Notes", width="medium"),
 }
+CLASS_EDIT = [c for c in CLASSES.columns if c != "Ref"]     # Ref: the College's class list code, kept as is
 
 
 # --------------------------------------------------------------------------
@@ -781,7 +784,7 @@ with tab_dash:
                     edit_table(ALLOCATIONS, _mine(alloc_df), ALLOC_COLUMNS, ALLOC_ORDER,
                                {**new_defaults, "Discipline": home}, key=f"ed_cell_alloc_{who}_{what}")
                     st.caption("Timetabled classes")
-                    edit_table(CLASSES, _mine(class_df), CLASS_COLUMNS, CLASSES.columns,
+                    edit_table(CLASSES, _mine(class_df), CLASS_COLUMNS, CLASS_EDIT,
                                {**new_defaults, "Block": blk or "1", "Day": "Mon", "Time": cfg.AVAILABILITY_PERIODS[0],
                                 "Discipline": home}, key=f"ed_cell_cls_{who}_{what}")
                     st.caption("Higher duties & other duties")
@@ -1152,6 +1155,20 @@ def _set_pool(want: dict, scope) -> int:
     _remove_rows(POOL, removes)
     _bump()
     return len(updates) + len(adds) + len(removes)
+
+
+def _group_ids(cid: str) -> list[str]:
+    """The classes taught together with `cid`: from the College's class list,
+    every meeting of its group in that block (one teacher for them all);
+    otherwise just itself."""
+    row = class_df.loc[class_df["ID"] == cid]
+    if row.empty or not str(row.iloc[0]["Ref"]).strip():
+        return [cid]
+    r = row.iloc[0]
+    g = wcl.group_of(r["Ref"])
+    same = class_df[(class_df["Session"] == r["Session"]) & (class_df["Block"] == r["Block"])
+                    & (class_df["Ref"].str.startswith(g))]
+    return [i for i, ref in zip(same["ID"], same["Ref"]) if wcl.group_of(ref) == g] or [cid]
 
 
 def _subject_text(code: str) -> str:
@@ -1652,10 +1669,80 @@ with tab_tt:
         st.caption(f"The Timetable shows one block at a time — {tt_lb} here. Pick a block under **Showing** "
                    "at the top to see another.")
     tt_campus = None if tt_camp == "All campuses" else tt_camp
+
+    with st.expander("Load the College's class list", icon=":material/upload_file:"):
+        st.caption(
+            "The workbook timetabling sends before each session (e.g. *Subject List - Autumn Blocks - 2027*): a tab "
+            "per program, a row per class meeting. Each meeting becomes a class in its block, with its campus, "
+            "program, day and time period (a 9:00 lab goes in 8-11am; its real times are in Notes, with the room "
+            "and class size). A group's meetings (01-P1, P2, P3) have one teacher, assigned together. Hours: each "
+            "meeting's length × its teaching weeks, so three 3-hour meetings over 4, 4 and 3 weeks count 33 h. "
+            "Load a newer list the same way: its classes are updated and keep their teachers.")
+        up_cl = st.file_uploader("Class list (.xlsx)", type=["xlsx"], key="tt_cl_file")
+        if up_cl is not None:
+            if st.session_state.get("tt_cl_key") != up_cl.file_id:       # read once per file, not every rerun
+                try:
+                    st.session_state["tt_cl_parsed"] = wcl.parse(up_cl, subj_labels, set(staff_names))
+                except Exception as e:  # noqa: BLE001 - any unreadable file
+                    st.session_state["tt_cl_parsed"] = None
+                    st.error(f"Couldn't read that file: {e}")
+                st.session_state["tt_cl_key"] = up_cl.file_id
+            cl_up = st.session_state.get("tt_cl_parsed")
+            if cl_up is not None and cl_up.meetings.empty:
+                st.warning("No classes found: the tabs need a header row with *subject code*, *Session*, "
+                           "*activity code*, *campus*, *day of week* and *start time*.")
+            elif cl_up is not None:
+                cl_new, cl_upd, cl_gone = wcl.changes(cl_up, class_df)
+                summ_cl = wcl.summary(cl_up)
+                lb_of = {(s2, b2): lb_ for s2, b2, lb_ in cfg.GRID_BLOCKS}       # ("AUT", "1") → "AB1"
+                st.dataframe(summ_cl.assign(Block=[
+                    cfg.BLOCK_NAMES.get(lb_of.get((s_.split()[-1], b_), ""), f"Block {b_}")
+                    for s_, b_ in zip(summ_cl["Session"], summ_cl["Block"])]),
+                    hide_index=True, use_container_width=True,
+                    column_config={"Groups": st.column_config.NumberColumn(help="Teaching groups: one teacher each"),
+                                   "Meetings": st.column_config.NumberColumn(help="Classes a week, one per row"),
+                                   "Hours": st.column_config.NumberColumn("Hours", help="DI hours over the block")})
+                st.caption("Programs: " + ", ".join(f"{c_} {n_}" for c_, n_ in sorted(cl_up.programs.items())))
+                if cl_up.unknown_programs:
+                    st.warning("Programs the app doesn't know (their classes have no program): "
+                               + ", ".join(cl_up.unknown_programs))
+                if cl_up.unknown_campuses:
+                    st.warning("Campuses the app doesn't know (kept as written): " + ", ".join(cl_up.unknown_campuses))
+                new_codes = sorted(c_ for c_ in cl_up.subjects if c_ not in subj_labels)
+                new_subj = [{"ID": wstore.new_id(), "Code": c_, "Subject": cl_up.subjects[c_],
+                             "Programs": "; ".join(sorted(set(cl_up.meetings.loc[
+                                 cl_up.meetings["Subject"].str.startswith(c_), "Discipline"]) - {""})),
+                             "Type": "Core", "Active": "TRUE", "Notes": "From the class list"} for c_ in new_codes]
+                if new_subj:
+                    st.caption("New subjects, added to the Subjects tab: "
+                               + ", ".join(f"{r_['Code']} {r_['Subject']}" for r_ in new_subj))
+                if cl_up.skipped:
+                    with st.expander(f"{len(cl_up.skipped)} row(s) not read"):
+                        st.write("\n".join(f"- {x}" for x in cl_up.skipped[:200]))
+                st.markdown(f"**{len(cl_new)} new** · {len(cl_upd)} to update · {len(cl_gone)} no longer in the list")
+                drop_gone = len(cl_gone) and st.checkbox(
+                    f"Also remove the {len(cl_gone)} class(es) from an earlier list that this one doesn't have",
+                    key="tt_cl_gone", help=", ".join(sorted(set(cl_gone["Subject"])))[:500])
+                if st.button(f"Load {len(cl_new) + len(cl_upd) + (len(cl_gone) if drop_gone else 0)} class(es)",
+                             icon=":material/upload:", type="primary",
+                             disabled=not (cl_new or cl_upd or drop_gone or new_subj)):
+                    _add_rows(CLASSES, [{"ID": wstore.new_id(), **m_} for m_ in cl_new])
+                    _update_rows(CLASSES, cl_upd)
+                    if drop_gone:
+                        _remove_rows(CLASSES, set(cl_gone["ID"]))
+                    _add_rows(SUBJECTS, new_subj)
+                    _bump()
+                    st.session_state.pop("tt_cl_key", None)
+                    st.toast(f"{len(cl_new)} added, {len(cl_upd)} updated — press Save to keep them.")
+                    st.rerun()
     tb = by_lb[tt_lb]
     tt_session, tt_block = tb["Session"], tb["Block"]
 
     people_names = sorted(n for n in staff_names if n in in_view)
+
+    def _free_text(free, listed):
+        return f" · {free} free" + (f" ({listed} on the subject list)" if free and listed != free else "")
+
     tt_resp, _ = wavail.responses(avail_df, tt_session, staff=in_view, block=tt_block)
     tt_resp = wavail.with_profile_campuses(tt_resp, staff_df)
     blk_classes = wtt.in_block(class_df, tt_session, tt_block)
@@ -1716,8 +1803,21 @@ with tab_tt:
                           help="List only Teacher (Casual) staff as teachers.")
         resp_all = wavail.with_profile_campuses(wavail.responses(avail_df, tt_session, block=tt_block)[0], staff_df)
         active = set(staff_df.loc[staff_df["Active"].str.upper() != "FALSE", "Staff"])
-        cands = sorted(n for n in staff_names if n in active and (n in in_view or n in quals)
+        # anyone who said they're available this block is offered, whatever the filters at the top
+        has_avail = set(resp_all.loc[resp_all["Slots"] > 0, "Staff"])
+        cands = sorted(n for n in staff_names if n in active and (n in in_view or n in quals or n in has_avail)
                        and (not s_cas or n in casuals))
+        else_av = wavail.elsewhere(avail_df, tt_session, tt_block)
+        camp_of = dict(zip(resp_all["Staff"], resp_all["Campuses"]))
+
+        def _why(n, status):
+            """A person's status in words, saying where their availability is when it isn't for here."""
+            if status == wtt.UNKNOWN and n in else_av:
+                w = else_av[n]
+                return f"availability only for {', '.join(w[:2])}" + (f" and {len(w) - 2} more" if len(w) > 2 else "")
+            if status == wtt.OTHER_CAMPUS and wavail.campus_list(camp_of.get(n, "")):
+                return "available at " + ", ".join(wavail.campus_list(camp_of[n]))
+            return status
         s_hrs, s_lim = _block_limits(tt_lb)
         s_rank = {x: i for i, x in enumerate(wtt.STATUSES)}
 
@@ -1725,14 +1825,16 @@ with tab_tt:
             ppl = wtt.slot_people(blk_classes, resp_all, cands, day, per, campus)
             ppl["This subject"] = [quals.get(n, "") for n in ppl["Staff"]]
             ppl["This block"] = [_fmt_load(s_hrs.get(n, 0.0), s_lim.get(n)) for n in ppl["Staff"]]
+            ppl["Availability"] = [_why(n, x) for n, x in zip(ppl["Staff"], ppl["Status"])]
             return ppl.assign(_a=ppl["Status"].map(s_rank),
                               _q=ppl["This subject"].map(lambda q: wsub.RANK.get(q, 9))).sort_values(
                 ["_a", "_q", "Staff"]).drop(columns=["_a", "_q"]).reset_index(drop=True)
 
         def _who(ppl):
             st_of, q_of = dict(zip(ppl["Staff"], ppl["Status"])), dict(zip(ppl["Staff"], ppl["This subject"]))
-            return lambda n: n + "".join(f" · {x.lower()}" for x in (
-                q_of.get(n), None if st_of.get(n) == wtt.AVAILABLE else st_of.get(n)) if x) if n else "Needs a teacher"
+            return lambda n: n + "".join(f" · {x[0].lower() + x[1:]}" for x in (
+                q_of.get(n), None if st_of.get(n) == wtt.AVAILABLE else _why(n, st_of.get(n))) if x) \
+                if n else "Needs a teacher"
 
         s_dd = {d: i for i, d in enumerate(cfg.AVAILABILITY_DAYS)}
         s_pp = {x: i for i, x in enumerate(cfg.AVAILABILITY_PERIODS)}
@@ -1742,12 +1844,57 @@ with tab_tt:
         grp = cl.groupby(["Day", "Time", "Campus"])["ID"]
         par_no = dict(zip(cl["ID"], grp.cumcount() + 1))
         par_n = dict(zip(cl["ID"], grp.transform("size")))
+        # classes from the College's class list come in groups (WK 01 meets Mon, Tue and Thu): one teacher
+        # each, so a group is picked and assigned as one; a class added here is a group of its own
+        cl_g = [wcl.group_of(r_) if str(r_).strip() else i_ for r_, i_ in zip(cl["Ref"], cl["ID"])]
+        g_ids = {}
+        for i_, g_ in zip(cl["ID"], cl_g):
+            g_ids.setdefault(g_, []).append(i_)
+        g_of = dict(zip(cl["ID"], cl_g))
+        cl_by_id = cl.set_index("ID")
+
+        def _group_name(cid):
+            """ "WK 01" for a class list group, "" otherwise."""
+            m_ = re.search(r" ([A-Z]{2}) (\d+)-P\d+$", str(cl_by_id.at[cid, "Ref"]))
+            return f"{m_.group(1)} {m_.group(2)}" if m_ else ""
 
         def _cls_text(cid):
-            r_ = cl.set_index("ID").loc[cid]
-            return (f"{cfg.AVAILABILITY_DAYS.get(r_['Day'], r_['Day'])} {r_['Time']} · {r_['Campus'] or 'no campus'}"
-                    + (f" · class {par_no[cid]}" if par_n[cid] > 1 else "")
-                    + f" · {r_['Staff'] or 'needs a teacher'}")
+            ids_ = g_ids[g_of[cid]]
+            rs_ = cl_by_id.loc[ids_]
+            day_ = lambda d: cfg.AVAILABILITY_DAYS.get(d, d)[:3]
+            if rs_["Time"].nunique() == 1:
+                when = ", ".join(day_(d) for d in rs_["Day"]) + f" {rs_['Time'].iloc[0]}"
+            else:
+                when = ", ".join(f"{day_(d)} {t}" for d, t in zip(rs_["Day"], rs_["Time"]))
+            who_ = sorted({x for x in rs_["Staff"] if str(x).strip()})
+            unset = (rs_["Staff"].str.strip() == "").sum()
+            teacher = (" & ".join(who_) + (f" ({unset} need a teacher)" if unset else "")) if who_ \
+                else "needs a teacher"
+            gname = _group_name(cid)
+            return (f"{when} · {rs_['Campus'].iloc[0] or 'no campus'}"
+                    + (f" · {gname}" if gname else f" · class {par_no[cid]}" if par_n[cid] > 1 else "")
+                    + f" · {teacher}")
+
+        def _people_for_group(cid):
+            """_people_for over every meeting of the class's group: free only if free at them all
+            (otherwise their first problem), and everything they already teach then."""
+            rs_ = cl_by_id.loc[g_ids[g_of[cid]]]
+            per = [_people_for(d, t, c or None) for d, t, c in zip(rs_["Day"], rs_["Time"], rs_["Campus"])]
+            if len(per) == 1:
+                return per[0]
+            status, busy = {}, {}
+            for p_ in per:
+                for n_, s_, t_ in zip(p_["Staff"], p_["Status"], p_["Teaching"]):
+                    if status.get(n_, wtt.AVAILABLE) == wtt.AVAILABLE:
+                        status[n_] = s_
+                    if t_:
+                        busy.setdefault(n_, []).append(t_)
+            out = per[0].assign(Status=lambda x: x["Staff"].map(status),
+                                Teaching=lambda x: x["Staff"].map(lambda n_: "; ".join(busy.get(n_, []))))
+            out["Availability"] = [_why(n_, x_) for n_, x_ in zip(out["Staff"], out["Status"])]
+            return out.assign(_a=out["Status"].map(s_rank),
+                              _q=out["This subject"].map(lambda q: wsub.RANK.get(q, 9))).sort_values(
+                ["_a", "_q", "Staff"]).drop(columns=["_a", "_q"]).reset_index(drop=True)
 
         left, right = st.columns([1, 1], gap="large")
         with left:
@@ -1770,9 +1917,10 @@ with tab_tt:
                 "Days and times", slot_keys, placeholder="Pick one or more",
                 key=f"tt_s_slot_{code}_{tt_lb}_{fk}",
                 format_func=lambda k: f"{cfg.AVAILABILITY_DAYS[k.split('|')[0]]} {k.split('|')[1]}" + (
-                    f" · {free_ct[tuple(k.split('|'))]} free" if camp_new else ""),
+                    _free_text(*free_ct[tuple(k.split('|'))]) if camp_new else ""),
                 help="A class is added at each time picked. With a campus picked, each time says how many people "
-                "who can teach this subject are free then.",
+                "are free then (available on the Availability tab, at that campus, not already teaching), and how "
+                "many of them are on the subject's list (Approved / Interested / Taught before).",
             )
             n3, n4 = st.columns(2)
             # who's free at the times picked: one time → their status then; several → free at how many
@@ -1833,18 +1981,25 @@ with tab_tt:
             if cl.empty:
                 st.caption("Add a class first.")
             else:
-                ids = list(cl["ID"])
+                ids = [v_[0] for v_ in g_ids.values()]          # one per group
                 want = st.session_state.pop("tt_pick", None)
-                open_ids = [i_ for i_, a_ in zip(cl["ID"], wtt.assigned(cl)) if not a_]
+                want = g_ids[g_of[want]][0] if want in g_of else want
+                unassigned = set(cl.loc[~wtt.assigned(cl), "ID"])
+                open_ids = [i_ for i_ in ids if unassigned & set(g_ids[g_of[i_]])]
                 k_cls = f"tt_s_cls_{code}_{tt_lb}_{tt_camp}"
                 if want in ids:
                     st.session_state[k_cls] = want
                 elif st.session_state.get(k_cls) not in ids:
                     st.session_state[k_cls] = open_ids[0] if open_ids else ids[0]
                 cid = st.selectbox("Class", ids, format_func=_cls_text, key=k_cls)
-                r_c = cl.set_index("ID").loc[cid]
-                ppl = _people_for(r_c["Day"], r_c["Time"], r_c["Campus"] or None)
-                ppl = ppl[ppl["Staff"] != r_c["Staff"]]       # not the one already teaching it
+                grp_ids = g_ids[g_of[cid]]
+                r_c = cl_by_id.loc[cid]
+                cur_t = {x for x in cl_by_id.loc[grp_ids, "Staff"] if str(x).strip()}
+                ppl = _people_for_group(cid)
+                ppl = ppl[~ppl["Staff"].isin(cur_t)]          # not the one already teaching it
+                if len(grp_ids) > 1:
+                    st.caption(f"A group of {len(grp_ids)} meetings a week, one teacher for them all — free means "
+                               "free at every one of them.")
                 t_pick = st.selectbox(
                     "Teacher", list(ppl["Staff"]), format_func=_who(ppl), key=f"tt_s_t_{cid}",
                     index=0 if len(ppl) and ppl.iloc[0]["Status"] == wtt.AVAILABLE else None,
@@ -1853,19 +2008,20 @@ with tab_tt:
                 a1, a2 = st.columns(2)
                 if a1.button("Assign", icon=":material/person_add:", type="primary", disabled=not t_pick,
                              use_container_width=True, key=f"tt_s_assign_{cid}"):
-                    _update_rows(CLASSES, {cid: {"Staff": t_pick}})
+                    _update_rows(CLASSES, {i_: {"Staff": t_pick} for i_ in grp_ids})
                     _bump()
-                    st.toast(f"{t_pick} assigned — press Save to keep it.")
+                    st.toast(f"{t_pick} assigned" + (f" to all {len(grp_ids)} meetings" if len(grp_ids) > 1 else "")
+                             + " — press Save to keep it.")
                     st.rerun()
-                if r_c["Staff"] and a2.button("Clear teacher", icon=":material/person_remove:",
-                                              use_container_width=True, key=f"tt_s_clear_{cid}"):
-                    _update_rows(CLASSES, {cid: {"Staff": ""}})
+                if cur_t and a2.button("Clear teacher", icon=":material/person_remove:",
+                                       use_container_width=True, key=f"tt_s_clear_{cid}"):
+                    _update_rows(CLASSES, {i_: {"Staff": ""} for i_ in grp_ids})
                     _bump()
                     st.rerun()
                 with st.expander(f"Who can teach it then · {int((ppl['Status'] == wtt.AVAILABLE).sum())} free",
                                  icon=":material/group:"):
                     st.dataframe(
-                        ppl[["Staff", "Status", "This subject", "This block", "Teaching"]], hide_index=True,
+                        ppl[["Staff", "Availability", "This subject", "This block", "Teaching"]], hide_index=True,
                         use_container_width=True, height=min(38 + 35 * max(len(ppl), 1), 360),
                         column_config={"Staff": st.column_config.TextColumn("Name"),
                                        "Teaching": st.column_config.TextColumn("Already teaching then")},
@@ -1879,6 +2035,9 @@ with tab_tt:
                 "Day": cl["Day"].map(lambda d: cfg.AVAILABILITY_DAYS.get(d, d)), "Time": cl["Time"],
                 "Campus": cl["Campus"], "Teacher": cl["Staff"].where(cl["Staff"].str.strip() != "", "Needs a teacher"),
                 "Program": cl["Discipline"]})
+            if cl["Ref"].str.strip().any():
+                show_cl.insert(3, "Group", [_group_name(i_) for i_ in cl["ID"]])
+                show_cl["Notes"] = cl["Notes"].values
             st.dataframe(
                 show_cl.style.apply(lambda col: ["color: #990033; font-weight: 600" if v == "Needs a teacher" else ""
                                                  for v in col], subset=["Teacher"]),
@@ -2011,9 +2170,12 @@ with tab_tt:
                                                                     wtt.AVAILABLE else status_of.get(n)) if x))
                                 if st.form_submit_button("Assign", icon=":material/person_add:", type="primary") \
                                         and teacher:
-                                    _update_rows(CLASSES, {cls_id: {"Staff": teacher}})
+                                    g_ = _group_ids(cls_id)
+                                    _update_rows(CLASSES, {i_: {"Staff": teacher} for i_ in g_})
                                     _bump()
-                                    st.toast(f"{teacher} assigned — press Save to keep it.")
+                                    st.toast(f"{teacher} assigned" + (f" to all {len(g_)} meetings of its group"
+                                                                       if len(g_) > 1 else "")
+                                             + " — press Save to keep it.")
                                     st.rerun()
                         with st.expander("Add a class to this slot", icon=":material/add:", expanded=slot_cls.empty):
                             with st.form(f"tt_add_{tt_lb}_{day_}_{per_}_{tt_camp}", border=False):
@@ -2118,7 +2280,7 @@ with tab_person:
                                    _d=mine_cls["Day"].map({d: i for i, d in enumerate(cfg.AVAILABILITY_DAYS)}),
                                    _t=mine_cls["Time"].map({p: i for i, p in enumerate(cfg.AVAILABILITY_PERIODS)})
                                    ).sort_values(["_s", "Block", "_d", "_t"]).drop(columns=["_s", "_d", "_t"])
-        edit_table(CLASSES, mine_cls, CLASS_COLUMNS, CLASSES.columns,
+        edit_table(CLASSES, mine_cls, CLASS_COLUMNS, CLASS_EDIT,
                    {"Staff": pp_who, "Session": new_row_session, "Block": "1", "Day": "Mon",
                     "Time": cfg.AVAILABILITY_PERIODS[0], "Discipline": srow["Home discipline"]},
                    key=f"ed_pp_cls_{pp_who}")
@@ -2372,7 +2534,7 @@ with tab_subj:
             with st.expander(f"Load The College's subject list · {len(cat_new)} new, {len(cat_upd)} to update",
                              icon=":material/download:", expanded=subj_df.empty):
                 st.caption(
-                    f"{n_cat} subjects: each program's core subjects (7188–7198 diplomas, UPP Nursing/Health, UPP "
+                    f"{n_cat} subjects: each program's core subjects (7188–7199 diplomas, UPP Nursing/Health, UPP "
                     "Applied Policing), GEDU1001 in every diploma, and the electives that aren't core anywhere. "
                     "A subject in several programs is one row. The prep subjects GEDU0016 and GEDU0017 are left "
                     "out. Subjects already here get the list's name, type and programs; programs a coordinator "
