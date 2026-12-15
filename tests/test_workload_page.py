@@ -156,3 +156,11 @@ def test_loading_the_colleges_subject_list(monkeypatch):
     next(m for m in at.multiselect if m.label == "Program").set_value(["Science"]).run()
     opts = next(s for s in at.selectbox if s.label == "Subject").options
     assert len(opts) == 6 + 3 and any(o.startswith("BEHV2017") for o in opts)   # core + GEDU1001 + electives
+
+
+def test_the_excel_download_is_offered(monkeypatch):
+    monkeypatch.setenv("WL_HARNESS_DATA", "subjects")
+    at = AppTest.from_file(HARNESS, default_timeout=60)
+    at.run()
+    assert not at.exception
+    assert any(getattr(e, "label", "") == "Download as Excel" for e in at.sidebar.get("download_button"))

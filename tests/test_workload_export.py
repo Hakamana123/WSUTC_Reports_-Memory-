@@ -37,3 +37,24 @@ def test_grid_xlsx_keeps_layout_numbers_and_colours():
 def test_band_fills_are_tints_of_the_band_colours():
     assert wexport.band_fill(cfg.BAND_OVER).fgColor.rgb[-6:] == "DBA6B8"      # #990033 at 35 % on white
     assert len({wexport.band_fill(b).fgColor.rgb for b in cfg.BAND_COLOURS}) == len(cfg.BAND_COLOURS)
+
+
+def test_every_table_as_a_tab():
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    import workload_store as wstore
+    staff = pd.DataFrame([{**{c: "" for c in wstore.STAFF.all_columns}, "ID": "x1", "Staff": "Ana Lee",
+                           "Employee No": "0123", "FTE": "0.5", "Active": "TRUE", "last_saved_by": "Pat"}])
+    subjects = pd.DataFrame(columns=wstore.SUBJECTS.all_columns)
+    out = wexport.tables_xlsx({"wl_subjects": subjects, "wl_staff": staff},
+                              {n: t.all_columns for n, t in wstore.TABLES.items()})
+    wb = load_workbook(BytesIO(out))
+    assert wb.sheetnames == ["Staff", "Subjects"]                       # in the set order
+    ws = wb["Staff"]
+    head = [c.value for c in ws[1]]
+    assert "ID" not in head and head[0] == "Staff" and head[-2:] == ["Last saved by", "Last saved at"]
+    row = dict(zip(head, [c.value for c in ws[2]]))
+    assert row["Employee No"] == "0123" and row["FTE"] == 0.5 and row["Last saved by"] == "Pat"
+    assert ws.freeze_panes == "B2" and wb["Subjects"].max_row == 1    # an empty table still has its header

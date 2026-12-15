@@ -84,7 +84,14 @@ year, based in it, or able to teach one of its subjects; **Supervisor**; and an 
 **Subject** (its sessional pool on Subjects, and who can teach it in a
 Timetable slot). The Timetable works one block at a time (the current block
 when a session or the year is showing); Availability uses the block or
-session showing. The sidebar keeps only the "as at" date and saving. The app's theme is WSU crimson
+session showing. The sidebar keeps only the "as at" date, saving, and **Download as
+Excel**: every table (staff, subjects, subject staff, timetable classes,
+availability, other teaching, duties, year plans, calendar) as one workbook,
+a tab each, including unsaved changes (`workload_export.tables_xlsx`;
+number columns as numbers, codes and employee numbers as text). It's built
+only when clicked. To keep a copy in SharePoint or OneDrive, upload the
+file; the app can't write there itself without a Microsoft Entra app that
+WSU IT approves. The app's theme is WSU crimson
 (#990033, `.streamlit/config.toml`, with Inter and matching light and dark
 modes), which is also the colour for *over*. **Year plan**, **Calendar**
 and **History** are setup tabs, hidden until *Show setup tabs* is switched on

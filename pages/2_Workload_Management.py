@@ -280,6 +280,15 @@ by = st.sidebar.text_input("Your name (required to save)")
 if st.sidebar.button("Reload from Sheet", icon=":material/refresh:"):
     _reload()
     st.rerun()
+_snapshot = {n: data[n] for n in wstore.TABLES if n in data}
+st.sidebar.download_button(
+    "Download as Excel", icon=":material/download:", file_name=f"Workload Management {dt.date.today():%Y-%m-%d}.xlsx",
+    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", on_click="ignore",
+    data=lambda: wexport.tables_xlsx(_snapshot, {n: t.all_columns for n, t in wstore.TABLES.items()}),
+    help="Every table (staff, subjects, timetable classes, availability, teaching, duties, year plans, "
+    "calendar) as one workbook, a tab each — including changes not saved yet. To keep it in SharePoint "
+    "or OneDrive, upload the file there.",
+)
 show_setup = st.sidebar.toggle(
     "Show setup tabs", key="wl_show_setup",
     help="Year plan, Calendar and History. Hidden doesn't switch them off: year plan targets "

@@ -81,3 +81,51 @@ def grid_xlsx(grid: pd.DataFrame, labels: list[str], load: dict[tuple[str, str],
     out = BytesIO()
     wb.save(out)
     return out.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# every table, one tab each
+# ---------------------------------------------------------------------------
+
+# tab names in the workbook, in this order
+TABLE_TABS = {"wl_staff": "Staff", "wl_subjects": "Subjects", "wl_subject_staff": "Subject staff",
+              "wl_classes": "Timetable classes", "wl_availability": "Availability", "wl_allocations": "Other teaching",
+              "wl_adjustments": "Duties", "wl_year_plans": "Year plans", "wl_calendar": "Calendar"}
+NUMBER_COLUMNS = {"FTE", "Classes", "DI hrs/wk", "DI relief hrs/wk", "Weeks", "Teaching weeks", "Target (h)",
+                  "Other allocated (h)", "Summer hrs needed"}
+AUDIT_TITLES = {"last_saved_by": "Last saved by", "last_saved_at": "Last saved at"}
+
+
+def tables_xlsx(tables: dict[str, pd.DataFrame], columns: dict[str, list[str]]) -> bytes:
+    """Every table as a tab of one workbook (`tables` by Sheet tab name, with
+    their `columns` in order; the hidden ID column is left out). Number
+    columns are numbers; everything else stays text, so codes and employee
+    numbers keep their leading zeros. Header row frozen and filterable."""
+    wb = Workbook()
+    wb.remove(wb.active)
+    for name in sorted(tables, key=lambda n: list(TABLE_TABS).index(n) if n in TABLE_TABS else 99):
+        df = tables[name]
+        cols = [c for c in columns.get(name, list(df.columns)) if c != "ID" and c in df.columns]
+        ws = wb.create_sheet(TABLE_TABS.get(name, name)[:31])
+        for j, c in enumerate(cols, 1):
+            cell = ws.cell(row=1, column=j, value=AUDIT_TITLES.get(c, c))
+            cell.font, cell.fill = Font(bold=True), HEADER
+        for i, row in enumerate(df[cols].itertuples(index=False), 2):
+            for j, (c, v) in enumerate(zip(cols, row), 1):
+                v = "" if v is None or (not isinstance(v, str) and pd.isna(v)) else v
+                if c in NUMBER_COLUMNS:
+                    v = _value(v)
+                ws.cell(row=i, column=j, value=v if v != "" else None)
+        for j, c in enumerate(cols, 1):
+            longest = max([len(str(AUDIT_TITLES.get(c, c)))] + [len(str(v)) for v in df[c].head(500)])
+            ws.column_dimensions[get_column_letter(j)].width = min(max(longest + 2, 8), 50)
+        ws.freeze_panes = "B2" if cols and cols[0] in ("Staff", "Code") else "A2"
+        if cols:
+            ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{max(len(df) + 1, 1)}"
+    return _bytes(wb)
+
+
+def _bytes(wb: Workbook) -> bytes:
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
